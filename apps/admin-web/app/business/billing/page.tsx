@@ -89,19 +89,21 @@ export default function BusinessBillingPage() {
         throw new Error("Unable to load Razorpay payment SDK. Please check your internet connection.");
       }
 
-      // 1. Call Cloud Function createActivationOrder (exact 1:1 match with mobile app)
-      const createOrderFn = httpsCallable<any, any>(functions, "createActivationOrder");
-      const totalBeds = licenseModalProperty.totalBeds || 6;
-      const orderRes = await createOrderFn({
-        businessId,
-        propertyId: licenseModalProperty.id,
-        purpose: licenseModalProperty.status === "active" ? "monthly" : "activation",
-        clientFinalAmount: totalBeds * 30,
+      // 1. Call API /api/razorpay/create-order
+      const orderRes = await fetch("/api/razorpay/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          businessId,
+          propertyId: licenseModalProperty.id,
+          totalBeds: licenseModalProperty.totalBeds || 6,
+          purpose: "monthly",
+        }),
       });
 
-      const orderData = orderRes.data;
-      if (!orderData?.orderId || !orderData?.razorpayKeyId) {
-        throw new Error("Could not initialize Razorpay order from server.");
+      const orderData = await orderRes.json();
+      if (!orderRes.ok || !orderData?.orderId || !orderData?.razorpayKeyId) {
+        throw new Error(orderData?.error || "Could not initialize Razorpay order from server.");
       }
 
       // 2. Open live Razorpay modal
@@ -115,13 +117,23 @@ export default function BusinessBillingPage() {
         handler: async function (response: any) {
           try {
             setIsRenewingLicense(true);
-            // 3. Confirm with Cloud Function confirmActivationPayment
-            const confirmFn = httpsCallable<any, any>(functions, "confirmActivationPayment");
-            await confirmFn({
-              orderId: response.razorpay_order_id,
-              paymentId: response.razorpay_payment_id,
-              razorpaySignature: response.razorpay_signature,
+            // 3. Confirm with /api/razorpay/verify-payment
+            const verifyRes = await fetch("/api/razorpay/verify-payment", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                businessId,
+                propertyId: licenseModalProperty.id,
+                orderId: response.razorpay_order_id,
+                paymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              }),
             });
+
+            const verifyData = await verifyRes.json();
+            if (!verifyRes.ok) {
+              throw new Error(verifyData?.error || "Payment signature verification failed.");
+            }
 
             setRenewalPaymentId(response.razorpay_payment_id);
             setRenewalOrderId(response.razorpay_order_id);
