@@ -30,6 +30,8 @@ export interface PropertyData {
   pincode?: string;
   status: "active" | "inactive" | "maintenance";
   billingStatus?: string;
+  nextBillingDate?: any;
+  activeUntil?: any;
   totalRooms: number;
   totalBeds: number;
   occupiedBeds: number;
@@ -162,6 +164,8 @@ export async function fetchBusinessProperties(businessId: string): Promise<Prope
         pincode: data.pincode || "411001",
         status: (data.status as any) || "active",
         billingStatus: data.billingStatus || "paid",
+        nextBillingDate: data.nextBillingDate || data.activeUntil || null,
+        activeUntil: data.activeUntil || data.nextBillingDate || null,
         totalRooms,
         totalBeds,
         occupiedBeds,

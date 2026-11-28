@@ -101,6 +101,11 @@ export default function BusinessBillingPage() {
         }),
       });
 
+      const orderContentType = orderRes.headers.get("content-type") || "";
+      if (!orderContentType.includes("application/json")) {
+        throw new Error("Payment server returned an unexpected format. Please refresh the page and try again.");
+      }
+
       const orderData = await orderRes.json();
       if (!orderRes.ok || !orderData?.orderId || !orderData?.razorpayKeyId) {
         throw new Error(orderData?.error || "Could not initialize Razorpay order from server.");
@@ -129,6 +134,11 @@ export default function BusinessBillingPage() {
                 razorpaySignature: response.razorpay_signature,
               }),
             });
+
+            const verifyContentType = verifyRes.headers.get("content-type") || "";
+            if (!verifyContentType.includes("application/json")) {
+              throw new Error("Payment verification server returned non-JSON. Please contact support.");
+            }
 
             const verifyData = await verifyRes.json();
             if (!verifyRes.ok) {
@@ -271,6 +281,11 @@ export default function BusinessBillingPage() {
   const platformGstAmount = Math.round(monthlyPlatformSaaS * 0.18);
   const totalPlatformPayable = monthlyPlatformSaaS + platformGstAmount;
 
+  const dueProperties = properties.filter(
+    (p) => p.billingStatus === "due" || p.billingStatus === "grace" || p.billingStatus === "past_due"
+  );
+  const hasDueProperties = dueProperties.length > 0;
+
   const filteredInvoices = invoices.filter((inv) => {
     const matchesSearch =
       inv.residentName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -382,11 +397,11 @@ export default function BusinessBillingPage() {
                 </>
               )}
             </button>
-          ) : (
+          ) : hasDueProperties ? (
             <button
               onClick={() => {
-                if (properties.length > 0) {
-                  setLicenseModalProperty(properties[0]);
+                if (dueProperties.length > 0) {
+                  setLicenseModalProperty(dueProperties[0]);
                 }
               }}
               style={{
@@ -404,8 +419,48 @@ export default function BusinessBillingPage() {
                 boxShadow: "0 2px 4px rgba(5,150,105,0.2)",
               }}
             >
-              <Sparkles size={16} /> Renew All Platform Licenses (Cashfree)
+              <AlertCircle size={16} /> Pay Due Platform Licenses (Razorpay)
             </button>
+          ) : (
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <span
+                style={{
+                  fontSize: "12px",
+                  fontWeight: 700,
+                  color: "#166534",
+                  background: "#DCFCE7",
+                  padding: "6px 12px",
+                  borderRadius: "8px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                }}
+              >
+                <CheckCircle2 size={14} color="#16A34A" /> All Licenses Active & Paid
+              </span>
+              <button
+                onClick={() => {
+                  if (properties.length > 0) {
+                    setLicenseModalProperty(properties[0]);
+                  }
+                }}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "8px 14px",
+                  background: "#FFFFFF",
+                  color: "#475569",
+                  border: "1px solid #CBD5E1",
+                  borderRadius: "8px",
+                  fontWeight: 600,
+                  fontSize: "12px",
+                  cursor: "pointer",
+                }}
+              >
+                <Sparkles size={14} color="#059669" /> Advance Extension (+30d)
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -945,27 +1000,67 @@ export default function BusinessBillingPage() {
               </p>
             </div>
 
-            <button
-              onClick={() => {
-                if (properties.length > 0) setLicenseModalProperty(properties[0]);
-              }}
-              style={{
-                padding: "12px 22px",
-                background: "#059669",
-                color: "#FFFFFF",
-                border: "none",
-                borderRadius: "10px",
-                fontWeight: 800,
-                fontSize: "13px",
-                cursor: "pointer",
-                boxShadow: "0 4px 6px -1px rgba(5, 150, 105, 0.25)",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <CreditCard size={16} /> Pay / Renew SaaS License
-            </button>
+            {hasDueProperties ? (
+              <button
+                onClick={() => {
+                  if (dueProperties.length > 0) setLicenseModalProperty(dueProperties[0]);
+                }}
+                style={{
+                  padding: "12px 22px",
+                  background: "#059669",
+                  color: "#FFFFFF",
+                  border: "none",
+                  borderRadius: "10px",
+                  fontWeight: 800,
+                  fontSize: "13px",
+                  cursor: "pointer",
+                  boxShadow: "0 4px 6px -1px rgba(5, 150, 105, 0.25)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                }}
+              >
+                <AlertCircle size={16} /> Pay Due SaaS License
+              </button>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    padding: "8px 14px",
+                    background: "#DCFCE7",
+                    color: "#166534",
+                    borderRadius: "8px",
+                    fontWeight: 800,
+                    fontSize: "13px",
+                  }}
+                >
+                  <CheckCircle2 size={16} color="#16A34A" /> All Licenses Active & Paid
+                </span>
+                <button
+                  onClick={() => {
+                    if (properties.length > 0) setLicenseModalProperty(properties[0]);
+                  }}
+                  style={{
+                    padding: "6px 12px",
+                    background: "#FFFFFF",
+                    color: "#059669",
+                    border: "1px solid #A7F3D0",
+                    borderRadius: "6px",
+                    fontWeight: 700,
+                    fontSize: "12px",
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                  }}
+                >
+                  <Sparkles size={13} /> Optional Advance Extension
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Property-by-Property SaaS License Breakdown */}
@@ -1019,6 +1114,7 @@ export default function BusinessBillingPage() {
                 ]).map((prop) => {
                   const beds = prop.totalBeds || 6;
                   const fee = beds * 30;
+                  const isPropDue = prop.billingStatus === "due" || prop.billingStatus === "grace" || prop.billingStatus === "past_due";
 
                   return (
                     <tr key={prop.id} style={{ borderBottom: "1px solid #F1F5F9" }}>
@@ -1046,44 +1142,110 @@ export default function BusinessBillingPage() {
                         </div>
                       </td>
                       <td style={{ padding: "16px 20px" }}>
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "4px",
-                            fontSize: "11px",
-                            fontWeight: 700,
-                            color: "#16A34A",
-                            background: "#DCFCE7",
-                            padding: "3px 8px",
-                            borderRadius: "6px",
-                          }}
-                        >
-                          <CheckCircle2 size={12} /> ACTIVE
-                        </span>
-                        <div style={{ fontSize: "10px", color: "#64748B", marginTop: "3px" }}>
-                          Next: 5th Dec 2026
-                        </div>
+                        {isPropDue ? (
+                          <>
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                fontSize: "11px",
+                                fontWeight: 700,
+                                color: "#B45309",
+                                background: "#FEF3C7",
+                                padding: "3px 8px",
+                                borderRadius: "6px",
+                              }}
+                            >
+                              <AlertCircle size={12} /> PAYMENT DUE
+                            </span>
+                            <div style={{ fontSize: "10px", color: "#DC2626", marginTop: "3px", fontWeight: 600 }}>
+                              Due: 5th Dec 2026
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                fontSize: "11px",
+                                fontWeight: 700,
+                                color: "#16A34A",
+                                background: "#DCFCE7",
+                                padding: "3px 8px",
+                                borderRadius: "6px",
+                              }}
+                            >
+                              <CheckCircle2 size={12} /> ACTIVE (PAID)
+                            </span>
+                            <div style={{ fontSize: "10px", color: "#64748B", marginTop: "3px" }}>
+                              Next: 5th Dec 2026 • Not Due
+                            </div>
+                          </>
+                        )}
                       </td>
                       <td style={{ padding: "16px 20px", textAlign: "right" }}>
-                        <button
-                          onClick={() => setLicenseModalProperty(prop)}
-                          style={{
-                            padding: "7px 12px",
-                            borderRadius: "8px",
-                            border: "1px solid #059669",
-                            background: "#ECFDF5",
-                            color: "#059669",
-                            fontSize: "12px",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "5px",
-                          }}
-                        >
-                          <CreditCard size={13} /> Pay / Renew
-                        </button>
+                        {isPropDue ? (
+                          <button
+                            onClick={() => setLicenseModalProperty(prop)}
+                            style={{
+                              padding: "8px 14px",
+                              borderRadius: "8px",
+                              border: "none",
+                              background: "#059669",
+                              color: "#FFFFFF",
+                              fontSize: "12px",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "5px",
+                              boxShadow: "0 2px 4px rgba(5,150,105,0.2)",
+                            }}
+                          >
+                            <CreditCard size={13} /> Pay Renewal
+                          </button>
+                        ) : (
+                          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "8px" }}>
+                            <span
+                              style={{
+                                fontSize: "11px",
+                                fontWeight: 700,
+                                color: "#059669",
+                                background: "#F0FDF4",
+                                padding: "5px 10px",
+                                borderRadius: "6px",
+                                border: "1px solid #BBF7D0",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                              }}
+                            >
+                              <CheckCircle2 size={12} /> Paid
+                            </span>
+                            <button
+                              onClick={() => setLicenseModalProperty(prop)}
+                              title="Advance extension adds 30 days to your current subscription"
+                              style={{
+                                padding: "6px 10px",
+                                borderRadius: "6px",
+                                border: "1px solid #CBD5E1",
+                                background: "#FFFFFF",
+                                color: "#475569",
+                                fontSize: "11px",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                              }}
+                            >
+                              <Sparkles size={11} color="#059669" /> Advance Extension
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1194,6 +1356,23 @@ export default function BusinessBillingPage() {
               </div>
             ) : (
               <>
+                {!(licenseModalProperty.billingStatus === "due" || licenseModalProperty.billingStatus === "grace" || licenseModalProperty.billingStatus === "past_due") ? (
+                  <div style={{ padding: "12px 14px", background: "#F0FDF4", border: "1px solid #BBF7D0", borderRadius: "10px", fontSize: "12px", color: "#166534", marginBottom: "16px", display: "flex", gap: "8px", alignItems: "flex-start" }}>
+                    <CheckCircle2 size={16} style={{ color: "#16A34A", marginTop: "2px", flexShrink: 0 }} />
+                    <div>
+                      <strong style={{ display: "block", marginBottom: "2px" }}>License Currently Active &amp; Not Due:</strong>
+                      This property is currently paid and active through <strong>5th Dec 2026</strong>. Paying now is an <strong>Advance Extension</strong> that will add +30 days to your validity (extending coverage through <strong>4th Jan 2027</strong>).
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ padding: "12px 14px", background: "#FEF3C7", border: "1px solid #FDE68A", borderRadius: "10px", fontSize: "12px", color: "#92400E", marginBottom: "16px", display: "flex", gap: "8px", alignItems: "flex-start" }}>
+                    <AlertCircle size={16} style={{ color: "#D97706", marginTop: "2px", flexShrink: 0 }} />
+                    <div>
+                      <strong>Monthly License Due:</strong> Please complete your monthly SaaS renewal to maintain uninterrupted OneStay360 services.
+                    </div>
+                  </div>
+                )}
+
                 <div
                   style={{
                     background: "#F8FAFC",
@@ -1295,7 +1474,11 @@ export default function BusinessBillingPage() {
                     }}
                   >
                     <CreditCard size={15} />
-                    {isRenewingLicense ? "Opening Razorpay..." : "Pay with Razorpay (Live)"}
+                    {isRenewingLicense
+                      ? "Opening Razorpay..."
+                      : (licenseModalProperty.billingStatus === "due" || licenseModalProperty.billingStatus === "grace" || licenseModalProperty.billingStatus === "past_due")
+                      ? "Pay Renewal with Razorpay (Live)"
+                      : "Pay Advance Extension (Live)"}
                   </button>
                 </div>
               </>
