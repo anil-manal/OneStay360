@@ -225,10 +225,10 @@ export default function BusinessBillingPage() {
             <span style={{ fontSize: "12px", color: "#64748B" }}>Cycle: November 2026</span>
           </div>
           <h1 style={{ fontSize: "28px", fontWeight: 800, color: "#0F172A", letterSpacing: "-0.5px", margin: 0 }}>
-            Billing & Submeter Ledger
+            Billing & Financial Ledger
           </h1>
           <p style={{ fontSize: "14px", color: "#64748B", margin: "4px 0 0 0" }}>
-            Automated Cashfree payment link dispatch, submeter electricity split calculator, and offline cash receipts.
+            Tenant rent invoices, automated Cashfree payment processing, and OneStay360 SaaS platform subscriptions.
           </p>
         </div>
 
@@ -820,8 +820,7 @@ export default function BusinessBillingPage() {
               </div>
               <p style={{ fontSize: "13px", color: "#047857", margin: 0, lineHeight: 1.5 }}>
                 Unlike aggregator portals that take 5-10% of your tenant rent, OneStay360 operates purely on a flat <strong>₹30 per bed/month</strong> SaaS license.
-                Whether you charge ₹7,000 or ₹20,000 rent per bed, <strong>100% of tenant payments go directly into your merchant bank account</strong> via Cashfree UPI.
-                Electricity billing is strictly your choice: bundled into rent or billed via submeter.
+                Whether you charge ₹7,000 or ₹20,000 rent per bed, <strong>100% of tenant payments go directly into your merchant bank account</strong> via Cashfree UPI with zero platform commission deductions.
               </p>
             </div>
 
@@ -864,7 +863,7 @@ export default function BusinessBillingPage() {
                   Property Platform License Roster
                 </h3>
                 <p style={{ fontSize: "12px", color: "#64748B", margin: "2px 0 0 0" }}>
-                  Bed capacity, electricity policy, and monthly ₹30/bed SaaS license schedule.
+                  Bed capacity and monthly ₹30/bed SaaS software license schedule.
                 </p>
               </div>
               <span style={{ fontSize: "12px", color: "#64748B", fontWeight: 600 }}>
@@ -877,7 +876,6 @@ export default function BusinessBillingPage() {
                 <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0", color: "#64748B" }}>
                   <th style={{ padding: "14px 20px", fontWeight: 700 }}>Property & City</th>
                   <th style={{ padding: "14px 20px", fontWeight: 700 }}>Total Beds</th>
-                  <th style={{ padding: "14px 20px", fontWeight: 700 }}>Electricity Policy</th>
                   <th style={{ padding: "14px 20px", fontWeight: 700 }}>Rate / Bed</th>
                   <th style={{ padding: "14px 20px", fontWeight: 700 }}>Monthly License Fee</th>
                   <th style={{ padding: "14px 20px", fontWeight: 700 }}>Status</th>
@@ -896,13 +894,10 @@ export default function BusinessBillingPage() {
                     occupiedBeds: 2,
                     totalRooms: 2,
                     status: "active" as const,
-                    pricing: { chargeElectricitySeparately: false },
                   } as PropertyData
                 ]).map((prop) => {
                   const beds = prop.totalBeds || 6;
                   const fee = beds * 30;
-                  const isElectricitySeparate = !!prop.pricing?.chargeElectricitySeparately;
-                  const ratePerUnit = prop.pricing?.electricityRatePerUnit || 10;
 
                   return (
                     <tr key={prop.id} style={{ borderBottom: "1px solid #F1F5F9" }}>
@@ -916,20 +911,6 @@ export default function BusinessBillingPage() {
                         </span>
                         <div style={{ fontSize: "11px", color: "#64748B" }}>
                           {prop.occupiedBeds || 0} Occupied
-                        </div>
-                      </td>
-                      <td style={{ padding: "16px 20px" }}>
-                        {isElectricitySeparate ? (
-                          <span style={{ fontSize: "11px", fontWeight: 700, color: "#B45309", background: "#FEF3C7", padding: "3px 8px", borderRadius: "6px", display: "inline-block" }}>
-                            ⚡ Submetered (₹{ratePerUnit}/kWh)
-                          </span>
-                        ) : (
-                          <span style={{ fontSize: "11px", fontWeight: 700, color: "#059669", background: "#ECFDF5", padding: "3px 8px", borderRadius: "6px", display: "inline-block" }}>
-                            ⚡ Included in Rent
-                          </span>
-                        )}
-                        <div style={{ fontSize: "10px", color: "#64748B", marginTop: "3px" }}>
-                          {isElectricitySeparate ? "Metered separately" : "Zero utility invoices"}
                         </div>
                       </td>
                       <td style={{ padding: "16px 20px", fontWeight: 700, color: "#334155" }}>
