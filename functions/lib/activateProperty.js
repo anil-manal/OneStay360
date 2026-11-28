@@ -67,20 +67,37 @@ if (admin.apps.length === 0) {
 const db = admin.firestore();
 /* -------------------- Razorpay Client -------------------- */
 /**
- * Get Razorpay credentials from Firebase config or environment variables
- * Set via: firebase functions:config:set razorpay.key_id="..." razorpay.key_secret="..."
+ * Get Razorpay credentials from Firebase config, environment variables,
+ * or Firestore document 'system/razorpay_platform'
  */
-function getRazorpayConfig() {
+async function getRazorpayConfig() {
     const config = functions.config();
-    return {
-        keyId: config.razorpay?.key_id || process.env.RAZORPAY_KEY_ID || '',
-        keySecret: config.razorpay?.key_secret || process.env.RAZORPAY_KEY_SECRET || '',
-    };
+    let keyId = config.razorpay?.key_id || process.env.RAZORPAY_KEY_ID || '';
+    let keySecret = config.razorpay?.key_secret || process.env.RAZORPAY_KEY_SECRET || '';
+    if (keyId && keySecret) {
+        return { keyId, keySecret };
+    }
+    // Fallback to Firestore system/razorpay_platform
+    try {
+        const platSnap = await db.doc('system/razorpay_platform').get();
+        if (platSnap.exists) {
+            const data = platSnap.data();
+            keyId = (data?.keyId || data?.key_id || '').toString().trim();
+            keySecret = (data?.keySecret || data?.key_secret || '').toString().trim();
+            if (keyId && keySecret) {
+                return { keyId, keySecret };
+            }
+        }
+    }
+    catch (err) {
+        functions.logger.warn('Could not read system/razorpay_platform:', err?.message);
+    }
+    return { keyId, keySecret };
 }
-function getRazorpayClient() {
-    const { keyId, keySecret } = getRazorpayConfig();
+async function getRazorpayClient() {
+    const { keyId, keySecret } = await getRazorpayConfig();
     if (!keyId || !keySecret) {
-        throw new functions.https.HttpsError('failed-precondition', 'RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not configured. Set via: firebase functions:config:set razorpay.key_id="..." razorpay.key_secret="..."');
+        throw new functions.https.HttpsError('failed-precondition', 'RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not configured. Please configure in Firestore system/razorpay_platform or functions config.');
     }
     return new razorpay_1.default({
         key_id: keyId,
@@ -110,8 +127,8 @@ function addDays(ts, days) {
     d.setDate(d.getDate() + days);
     return admin.firestore.Timestamp.fromDate(d);
 }
-function verifySignature(orderId, paymentId, signature) {
-    const { keySecret } = getRazorpayConfig();
+async function verifySignature(orderId, paymentId, signature) {
+    const { keySecret } = await getRazorpayConfig();
     if (!keySecret) {
         throw new functions.https.HttpsError('failed-precondition', 'RAZORPAY_KEY_SECRET not configured');
     }
@@ -364,7 +381,7 @@ exports.createActivationOrder = functions
         throw new functions.https.HttpsError('failed-precondition', 'Final amount must be positive');
     }
     try {
-        const razorpay = getRazorpayClient();
+        const razorpay = await getRazorpayClient();
         const order = await razorpay.orders.create({
             amount: quote.finalAmount * 100,
             currency: 'INR',
@@ -380,7 +397,7 @@ exports.createActivationOrder = functions
                 finalAmount: quote.finalAmount,
             },
         });
-        const { keyId } = getRazorpayConfig();
+        const { keyId } = await getRazorpayConfig();
         return {
             orderId: order.id,
             amount: order.amount,
@@ -419,8 +436,8 @@ exports.confirmActivationPayment = functions
     if (!orderId || !paymentId || !razorpaySignature) {
         throw new functions.https.HttpsError('invalid-argument', 'Missing payment fields');
     }
-    verifySignature(orderId, paymentId, razorpaySignature);
-    const razorpay = getRazorpayClient();
+    await verifySignature(orderId, paymentId, razorpaySignature);
+    const razorpay = await getRazorpayClient();
     const [order, payment] = await Promise.all([
         razorpay.orders.fetch(orderId),
         razorpay.payments.fetch(paymentId),

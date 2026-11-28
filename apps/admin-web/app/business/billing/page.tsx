@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { fetchBusinessProperties, PropertyData } from "@/lib/data-service";
 import { collection, getDocs, query, where } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { db, functions } from "@/lib/firebase";
+import { httpsCallable } from "firebase/functions";
 import {
   Receipt,
   Download,
@@ -57,10 +58,118 @@ export default function BusinessBillingPage() {
   const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "pending" | "overdue">("all");
   const [selectedPropertyFilter, setSelectedPropertyFilter] = useState("all");
 
-  // Platform License renewal state
+  // Platform License live Razorpay state
   const [licenseModalProperty, setLicenseModalProperty] = useState<PropertyData | null>(null);
   const [isRenewingLicense, setIsRenewingLicense] = useState(false);
   const [licenseRenewSuccess, setLicenseRenewSuccess] = useState(false);
+  const [renewalPaymentId, setRenewalPaymentId] = useState<string | null>(null);
+  const [renewalOrderId, setRenewalOrderId] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+
+  const loadRazorpaySDK = (): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (typeof window === "undefined") return resolve(false);
+      if ((window as any).Razorpay) return resolve(true);
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
+
+  const handleRazorpayLivePay = async () => {
+    if (!licenseModalProperty) return;
+    setIsRenewingLicense(true);
+    setPaymentError(null);
+
+    try {
+      const isLoaded = await loadRazorpaySDK();
+      if (!isLoaded) {
+        throw new Error("Unable to load Razorpay payment SDK. Please check your internet connection.");
+      }
+
+      // 1. Call Cloud Function createActivationOrder (exact 1:1 match with mobile app)
+      const createOrderFn = httpsCallable<any, any>(functions, "createActivationOrder");
+      const totalBeds = licenseModalProperty.totalBeds || 6;
+      const orderRes = await createOrderFn({
+        businessId,
+        propertyId: licenseModalProperty.id,
+        purpose: licenseModalProperty.status === "active" ? "monthly" : "activation",
+        clientFinalAmount: totalBeds * 30,
+      });
+
+      const orderData = orderRes.data;
+      if (!orderData?.orderId || !orderData?.razorpayKeyId) {
+        throw new Error("Could not initialize Razorpay order from server.");
+      }
+
+      // 2. Open live Razorpay modal
+      const options = {
+        key: orderData.razorpayKeyId,
+        amount: orderData.amount, // in paise
+        currency: orderData.currency || "INR",
+        name: "OneStay360",
+        description: `${licenseModalProperty.name} - Platform SaaS Subscription (₹30/bed)`,
+        order_id: orderData.orderId,
+        handler: async function (response: any) {
+          try {
+            setIsRenewingLicense(true);
+            // 3. Confirm with Cloud Function confirmActivationPayment
+            const confirmFn = httpsCallable<any, any>(functions, "confirmActivationPayment");
+            await confirmFn({
+              orderId: response.razorpay_order_id,
+              paymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            });
+
+            setRenewalPaymentId(response.razorpay_payment_id);
+            setRenewalOrderId(response.razorpay_order_id);
+            setLicenseRenewSuccess(true);
+
+            // Refresh properties in background
+            const refreshedProps = await fetchBusinessProperties(businessId);
+            setProperties(refreshedProps);
+          } catch (confErr: any) {
+            console.error("Payment confirmation failed:", confErr);
+            setPaymentError(confErr.message || "Payment confirmation failed on server.");
+          } finally {
+            setIsRenewingLicense(false);
+          }
+        },
+        prefill: {
+          name: userProfile?.displayName || "",
+          email: userProfile?.email || "",
+          contact: userProfile?.phoneNumber || "",
+        },
+        notes: {
+          businessId,
+          propertyId: licenseModalProperty.id,
+          platformFee: "₹30/bed/month",
+        },
+        theme: {
+          color: "#059669",
+        },
+        modal: {
+          ondismiss: function () {
+            setIsRenewingLicense(false);
+          },
+        },
+      };
+
+      const rzp = new (window as any).Razorpay(options);
+      rzp.on("payment.failed", function (response: any) {
+        console.error("Razorpay payment failed:", response.error);
+        setPaymentError(response.error?.description || "Payment was declined or cancelled.");
+        setIsRenewingLicense(false);
+      });
+      rzp.open();
+    } catch (err: any) {
+      console.error("Razorpay initiation error:", err);
+      setPaymentError(err.message || "Failed to launch Razorpay gateway.");
+      setIsRenewingLicense(false);
+    }
+  };
 
   useEffect(() => {
     async function loadInvoices() {
@@ -1031,17 +1140,34 @@ export default function BusinessBillingPage() {
                 <h4 style={{ fontSize: "16px", fontWeight: 800, color: "#0F172A", margin: "0 0 6px 0" }}>
                   Platform License Renewed!
                 </h4>
-                <p style={{ fontSize: "13px", color: "#64748B", margin: 0 }}>
-                  SaaS subscription active for next 30 days. Payment verified via Cashfree Gateway.
+                <p style={{ fontSize: "13px", color: "#64748B", margin: "0 0 14px 0" }}>
+                  SaaS subscription active for next 30 days. Payment verified live via Razorpay Gateway.
                 </p>
+
+                {renewalPaymentId && (
+                  <div style={{ background: "#F1F5F9", borderRadius: "8px", padding: "10px 14px", fontSize: "12px", color: "#334155", textAlign: "left", marginBottom: "16px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px" }}>
+                      <span style={{ color: "#64748B" }}>Razorpay Payment ID:</span>
+                      <strong style={{ fontFamily: "monospace" }}>{renewalPaymentId}</strong>
+                    </div>
+                    {renewalOrderId && (
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span style={{ color: "#64748B" }}>Razorpay Order ID:</span>
+                        <strong style={{ fontFamily: "monospace" }}>{renewalOrderId}</strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <button
                   onClick={() => {
                     setLicenseRenewSuccess(false);
                     setLicenseModalProperty(null);
+                    setRenewalPaymentId(null);
+                    setRenewalOrderId(null);
                   }}
                   style={{
-                    marginTop: "18px",
-                    padding: "10px 20px",
+                    padding: "10px 24px",
                     background: "#059669",
                     color: "#FFFFFF",
                     border: "none",
@@ -1062,7 +1188,7 @@ export default function BusinessBillingPage() {
                     border: "1px solid #E2E8F0",
                     borderRadius: "12px",
                     padding: "16px",
-                    marginBottom: "20px",
+                    marginBottom: "16px",
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontSize: "13px" }}>
@@ -1108,13 +1234,23 @@ export default function BusinessBillingPage() {
                   </div>
                 </div>
 
+                {paymentError && (
+                  <div style={{ padding: "10px 14px", background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: "8px", fontSize: "12px", color: "#DC2626", marginBottom: "16px", display: "flex", alignItems: "center", gap: "8px" }}>
+                    <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                    <span>{paymentError}</span>
+                  </div>
+                )}
+
                 <div style={{ padding: "12px", background: "#EFF6FF", border: "1px solid #BFDBFE", borderRadius: "8px", fontSize: "12px", color: "#1D4ED8", marginBottom: "20px" }}>
-                  Payments processed securely via <strong>Cashfree Payment Gateway</strong>. Active stays and tenant check-ins remain uninterrupted.
+                  Live payment via <strong>Razorpay Payment Gateway</strong> (matching OneStay360 mobile app). Orders and signatures are cryptographically verified by server Cloud Functions.
                 </div>
 
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
                   <button
-                    onClick={() => setLicenseModalProperty(null)}
+                    onClick={() => {
+                      setLicenseModalProperty(null);
+                      setPaymentError(null);
+                    }}
                     style={{
                       padding: "10px 16px",
                       borderRadius: "8px",
@@ -1129,16 +1265,10 @@ export default function BusinessBillingPage() {
                     Cancel
                   </button>
                   <button
-                    onClick={() => {
-                      setIsRenewingLicense(true);
-                      setTimeout(() => {
-                        setIsRenewingLicense(false);
-                        setLicenseRenewSuccess(true);
-                      }, 1200);
-                    }}
+                    onClick={handleRazorpayLivePay}
                     disabled={isRenewingLicense}
                     style={{
-                      padding: "10px 20px",
+                      padding: "10px 22px",
                       borderRadius: "8px",
                       border: "none",
                       background: "#059669",
@@ -1149,9 +1279,11 @@ export default function BusinessBillingPage() {
                       display: "flex",
                       alignItems: "center",
                       gap: "6px",
+                      opacity: isRenewingLicense ? 0.7 : 1,
                     }}
                   >
-                    {isRenewingLicense ? "Connecting Cashfree..." : "Proceed to Cashfree Pay"}
+                    <CreditCard size={15} />
+                    {isRenewingLicense ? "Opening Razorpay..." : "Pay with Razorpay (Live)"}
                   </button>
                 </div>
               </>

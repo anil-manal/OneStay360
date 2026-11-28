@@ -57,24 +57,43 @@ type QuoteResult = {
 /* -------------------- Razorpay Client -------------------- */
 
 /**
- * Get Razorpay credentials from Firebase config or environment variables
- * Set via: firebase functions:config:set razorpay.key_id="..." razorpay.key_secret="..."
+ * Get Razorpay credentials from Firebase config, environment variables,
+ * or Firestore document 'system/razorpay_platform'
  */
-function getRazorpayConfig() {
+async function getRazorpayConfig(): Promise<{ keyId: string; keySecret: string }> {
   const config = functions.config();
-  return {
-    keyId: config.razorpay?.key_id || process.env.RAZORPAY_KEY_ID || '',
-    keySecret: config.razorpay?.key_secret || process.env.RAZORPAY_KEY_SECRET || '',
-  };
+  let keyId = config.razorpay?.key_id || process.env.RAZORPAY_KEY_ID || '';
+  let keySecret = config.razorpay?.key_secret || process.env.RAZORPAY_KEY_SECRET || '';
+
+  if (keyId && keySecret) {
+    return { keyId, keySecret };
+  }
+
+  // Fallback to Firestore system/razorpay_platform
+  try {
+    const platSnap = await db.doc('system/razorpay_platform').get();
+    if (platSnap.exists) {
+      const data = platSnap.data() as any;
+      keyId = (data?.keyId || data?.key_id || '').toString().trim();
+      keySecret = (data?.keySecret || data?.key_secret || '').toString().trim();
+      if (keyId && keySecret) {
+        return { keyId, keySecret };
+      }
+    }
+  } catch (err: any) {
+    functions.logger.warn('Could not read system/razorpay_platform:', err?.message);
+  }
+
+  return { keyId, keySecret };
 }
 
-function getRazorpayClient() {
-  const { keyId, keySecret } = getRazorpayConfig();
+async function getRazorpayClient(): Promise<Razorpay> {
+  const { keyId, keySecret } = await getRazorpayConfig();
 
   if (!keyId || !keySecret) {
     throw new functions.https.HttpsError(
       'failed-precondition',
-      'RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not configured. Set via: firebase functions:config:set razorpay.key_id="..." razorpay.key_secret="..."'
+      'RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not configured. Please configure in Firestore system/razorpay_platform or functions config.'
     );
   }
 
@@ -112,8 +131,8 @@ function addDays(ts: admin.firestore.Timestamp, days: number) {
   return admin.firestore.Timestamp.fromDate(d);
 }
 
-function verifySignature(orderId: string, paymentId: string, signature: string) {
-  const { keySecret } = getRazorpayConfig();
+async function verifySignature(orderId: string, paymentId: string, signature: string) {
+  const { keySecret } = await getRazorpayConfig();
   if (!keySecret) {
     throw new functions.https.HttpsError('failed-precondition', 'RAZORPAY_KEY_SECRET not configured');
   }
@@ -421,7 +440,7 @@ export const createActivationOrder = functions
     }
 
     try {
-      const razorpay = getRazorpayClient();
+      const razorpay = await getRazorpayClient();
 
       const order = await razorpay.orders.create({
         amount: quote.finalAmount * 100,
@@ -439,7 +458,7 @@ export const createActivationOrder = functions
         },
       });
 
-      const { keyId } = getRazorpayConfig();
+      const { keyId } = await getRazorpayConfig();
       return {
         orderId: order.id,
         amount: order.amount,
@@ -487,9 +506,9 @@ export const confirmActivationPayment = functions
       throw new functions.https.HttpsError('invalid-argument', 'Missing payment fields');
     }
 
-    verifySignature(orderId, paymentId, razorpaySignature);
+    await verifySignature(orderId, paymentId, razorpaySignature);
 
-    const razorpay = getRazorpayClient();
+    const razorpay = await getRazorpayClient();
     const [order, payment] = await Promise.all([
       razorpay.orders.fetch(orderId),
       razorpay.payments.fetch(paymentId),
