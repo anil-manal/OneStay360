@@ -28,6 +28,10 @@ import {
   FileText,
   Sliders,
   Plus,
+  CheckCircle2,
+  CreditCard,
+  Sparkles,
+  AlertCircle,
 } from "lucide-react";
 
 interface BedInfo {
@@ -80,6 +84,8 @@ interface LandlordPropertyDetails {
   occupiedBeds: number;
   pricePerBed: number;
   pricing?: PropertyPricingData;
+  billingStatus?: string;
+  nextBillingDate?: any;
   rooms: RoomInfo[];
 }
 
@@ -94,6 +100,8 @@ const DEFAULT_LANDLORD_PROPERTY: LandlordPropertyDetails = {
   totalBeds: 6,
   occupiedBeds: 3,
   pricePerBed: 7000,
+  billingStatus: "paid",
+  nextBillingDate: "5th Dec 2026",
   pricing: {
     maxSharing: 3,
     sharing: [
@@ -116,8 +124,17 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
 
   const [property, setProperty] = useState<LandlordPropertyDetails>(DEFAULT_LANDLORD_PROPERTY);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"matrix" | "submeter" | "pricing" | "residents">("matrix");
+  const [activeTab, setActiveTab] = useState<"matrix" | "submeter" | "pricing" | "residents" | "license">("matrix");
   const [updating, setUpdating] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "license") {
+        setActiveTab("license");
+      }
+    }
+  }, []);
 
   useEffect(() => {
     async function load() {
@@ -326,6 +343,7 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
           { id: "submeter", label: "Submeter Logger & Split Bill", icon: Zap },
           { id: "pricing", label: "Tariff & Sharing Rates Editor", icon: DollarSign },
           { id: "residents", label: `Residents Directory (${occupiedBedsList.length})`, icon: Users },
+          { id: "license", label: "Platform License (₹30/bed)", icon: ShieldCheck },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -738,6 +756,203 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: PLATFORM LICENSE (₹30/BED) */}
+      {activeTab === "license" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
+          {/* Header Card */}
+          <div
+            style={{
+              background: "#FFFFFF",
+              borderRadius: "16px",
+              border: "1px solid #E2E8F0",
+              padding: "24px",
+              boxShadow: "0 1px 3px rgba(0,0,0,0.02)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "16px", marginBottom: "20px" }}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "6px" }}>
+                  <h3 style={{ fontSize: "20px", fontWeight: 800, color: "#0F172A", margin: 0 }}>
+                    {property.name} &bull; OneStay360 Platform License
+                  </h3>
+                  <span
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: "20px",
+                      background: property.billingStatus === "due" || property.billingStatus === "past_due" ? "#FEF2F2" : "#ECFDF5",
+                      color: property.billingStatus === "due" || property.billingStatus === "past_due" ? "#DC2626" : "#059669",
+                      fontSize: "12px",
+                      fontWeight: 800,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                    }}
+                  >
+                    <ShieldCheck size={14} />
+                    {property.billingStatus === "due" || property.billingStatus === "past_due" ? "PAYMENT DUE" : "ACTIVE & PAID"}
+                  </span>
+                </div>
+                <p style={{ fontSize: "14px", color: "#64748B", margin: 0 }}>
+                  Property software subscription billed at flat ₹30 / registered bed / month. 100% tenant collections go directly to your merchant account.
+                </p>
+              </div>
+
+              <Link
+                href={`/business/checkout?propertyId=${property.id}&purpose=monthly`}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  padding: "12px 24px",
+                  background: "#059669",
+                  color: "#FFFFFF",
+                  borderRadius: "10px",
+                  fontWeight: 800,
+                  fontSize: "14px",
+                  textDecoration: "none",
+                  boxShadow: "0 2px 6px rgba(5,150,105,0.25)",
+                }}
+              >
+                <CreditCard size={18} /> Pay / Renew License with Razorpay
+              </Link>
+            </div>
+
+            {/* Metrics Breakdown Grid */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                gap: "16px",
+                padding: "20px",
+                background: "#F8FAFC",
+                borderRadius: "12px",
+                border: "1px solid #E2E8F0",
+              }}
+            >
+              <div>
+                <div style={{ fontSize: "12px", color: "#64748B", fontWeight: 600 }}>Total Registered Beds</div>
+                <div style={{ fontSize: "22px", fontWeight: 900, color: "#0F172A", marginTop: "4px" }}>
+                  {property.totalBeds} Beds
+                </div>
+                <div style={{ fontSize: "11px", color: "#94A3B8" }}>Across {property.rooms?.length || 2} rooms</div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: "12px", color: "#64748B", fontWeight: 600 }}>SaaS Tariff Rate</div>
+                <div style={{ fontSize: "22px", fontWeight: 900, color: "#059669", marginTop: "4px" }}>
+                  ₹30 / bed
+                </div>
+                <div style={{ fontSize: "11px", color: "#94A3B8" }}>Billed monthly per registered bed</div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: "12px", color: "#64748B", fontWeight: 600 }}>Base License Subtotal</div>
+                <div style={{ fontSize: "22px", fontWeight: 900, color: "#0F172A", marginTop: "4px" }}>
+                  ₹{(property.totalBeds * 30).toLocaleString("en-IN")}
+                </div>
+                <div style={{ fontSize: "11px", color: "#94A3B8" }}>₹30 × {property.totalBeds} beds / month</div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: "12px", color: "#64748B", fontWeight: 600 }}>Total Monthly Payable (incl. 18% GST)</div>
+                <div style={{ fontSize: "22px", fontWeight: 900, color: "#0F172A", marginTop: "4px" }}>
+                  ₹{(property.totalBeds * 30 + Math.round(property.totalBeds * 30 * 0.18)).toLocaleString("en-IN")}
+                </div>
+                <div style={{ fontSize: "11px", color: "#64748B" }}>
+                  Next Billing Cycle: <strong>{property.nextBillingDate || "5th Dec 2026"}</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Model Transparency Box */}
+          <div
+            style={{
+              background: "#F0FDF4",
+              border: "1px solid #BBF7D0",
+              borderRadius: "14px",
+              padding: "20px 24px",
+              display: "flex",
+              gap: "16px",
+              alignItems: "flex-start",
+            }}
+          >
+            <div
+              style={{
+                width: "40px",
+                height: "40px",
+                borderRadius: "10px",
+                background: "#DCFCE7",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#16A34A",
+                flexShrink: 0,
+              }}
+            >
+              <Sparkles size={20} />
+            </div>
+            <div>
+              <h4 style={{ fontSize: "15px", fontWeight: 800, color: "#166534", margin: "0 0 6px 0" }}>
+                Transparent Pricing Architecture &bull; 0% Platform Rent Commission
+              </h4>
+              <p style={{ fontSize: "13px", color: "#15803D", lineHeight: 1.6, margin: 0 }}>
+                Unlike aggregator portals that deduct 5% to 10% of every tenant rent transaction, OneStay360 never touches your rent.
+                All resident rent collected via Cashfree UPI deposits <strong>100% directly into your merchant bank account</strong>.
+                Your software license is strictly ₹30 per bed per month.
+              </p>
+            </div>
+          </div>
+
+          {/* Included Features Grid */}
+          <div
+            style={{
+              background: "#FFFFFF",
+              borderRadius: "16px",
+              border: "1px solid #E2E8F0",
+              padding: "24px",
+              boxShadow: "0 1px 3px rgba(0,0,0,0.02)",
+            }}
+          >
+            <h4 style={{ fontSize: "16px", fontWeight: 800, color: "#0F172A", margin: "0 0 16px 0" }}>
+              Active SaaS License Features for {property.name}
+            </h4>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px" }}>
+              {[
+                { title: "Multi-sharing Bed Matrix", desc: "Live visual allocation for Single, Double, Triple & Four sharing rooms." },
+                { title: "Digital KYC & Police Form 29", desc: "Instant Aadhaar verification and automated state police compliance PDF generation." },
+                { title: "Automated UPI Rent Invoicing", desc: "Cashfree dynamic UPI payment links & automated WhatsApp payment reminders." },
+                { title: "Submeter Logger & Utility Split", desc: "Separate tenant electricity tracking (your choice: bundled or split by submeter)." },
+                { title: "Role-Based Staff Access", desc: "Dedicated mobile warden and admin roles with granular access controls." },
+                { title: "Real-time Operations Pulse", desc: "Instant collection ledger, overdue tracking, and financial occupancy analytics." },
+              ].map((feature, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: "10px",
+                    padding: "12px 14px",
+                    background: "#F8FAFC",
+                    borderRadius: "10px",
+                    border: "1px solid #F1F5F9",
+                  }}
+                >
+                  <CheckCircle2 size={18} color="#059669" style={{ flexShrink: 0, marginTop: "2px" }} />
+                  <div>
+                    <strong style={{ fontSize: "13px", color: "#0F172A", display: "block" }}>{feature.title}</strong>
+                    <span style={{ fontSize: "12px", color: "#64748B", lineHeight: 1.4, display: "block", marginTop: "2px" }}>
+                      {feature.desc}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

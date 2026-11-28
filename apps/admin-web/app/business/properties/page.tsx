@@ -359,18 +359,36 @@ export default function BusinessPropertiesPage() {
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
                   <div>
-                    <span
-                      style={{
-                        fontSize: "11px",
-                        fontWeight: 700,
-                        color: "#059669",
-                        background: "#ECFDF5",
-                        padding: "2px 8px",
-                        borderRadius: "6px",
-                      }}
-                    >
-                      {prop.id}
-                    </span>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          fontWeight: 700,
+                          color: "#059669",
+                          background: "#ECFDF5",
+                          padding: "2px 8px",
+                          borderRadius: "6px",
+                        }}
+                      >
+                        {prop.id}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          fontWeight: 700,
+                          color: "#059669",
+                          background: "#F0FDF4",
+                          border: "1px solid #BBF7D0",
+                          padding: "2px 8px",
+                          borderRadius: "6px",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                        }}
+                      >
+                        <ShieldCheck size={12} /> SaaS License Active
+                      </span>
+                    </div>
                     <h3 style={{ fontSize: "18px", fontWeight: 800, color: "#0F172A", margin: "6px 0 2px 0" }}>
                       {prop.name}
                     </h3>
@@ -461,7 +479,7 @@ export default function BusinessPropertiesPage() {
                   <Bed size={15} /> Bed Matrix & Ops
                 </Link>
                 <Link
-                  href={`/business/billing`}
+                  href={`/business/property/${prop.id}?tab=license`}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -469,14 +487,14 @@ export default function BusinessPropertiesPage() {
                     padding: "10px 14px",
                     border: "1px solid #CBD5E1",
                     background: "#FFFFFF",
-                    color: "#334155",
+                    color: "#0F172A",
                     borderRadius: "8px",
-                    fontWeight: 600,
+                    fontWeight: 700,
                     fontSize: "13px",
                     textDecoration: "none",
                   }}
                 >
-                  Billing
+                  <ShieldCheck size={15} color="#059669" /> License (₹30/bed)
                 </Link>
               </div>
             </div>
