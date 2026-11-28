@@ -398,29 +398,24 @@ export default function BusinessBillingPage() {
               )}
             </button>
           ) : hasDueProperties ? (
-            <button
-              onClick={() => {
-                if (dueProperties.length > 0) {
-                  setLicenseModalProperty(dueProperties[0]);
-                }
-              }}
+            <Link
+              href={`/business/checkout?propertyId=${dueProperties[0].id}&purpose=monthly`}
               style={{
-                display: "flex",
+                display: "inline-flex",
                 alignItems: "center",
                 gap: "8px",
                 padding: "10px 18px",
-                background: "#059669",
+                background: "#0D9488",
                 color: "#FFFFFF",
-                border: "none",
                 borderRadius: "10px",
                 fontWeight: 700,
                 fontSize: "13px",
-                cursor: "pointer",
-                boxShadow: "0 2px 4px rgba(5,150,105,0.2)",
+                textDecoration: "none",
+                boxShadow: "0 2px 4px rgba(13,148,136,0.2)",
               }}
             >
               <AlertCircle size={16} /> Pay Due Platform Licenses (Razorpay)
-            </button>
+            </Link>
           ) : (
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <span
@@ -438,28 +433,24 @@ export default function BusinessBillingPage() {
               >
                 <CheckCircle2 size={14} color="#16A34A" /> All Licenses Active & Paid
               </span>
-              <button
-                onClick={() => {
-                  if (properties.length > 0) {
-                    setLicenseModalProperty(properties[0]);
-                  }
-                }}
+              <Link
+                href={`/business/checkout?propertyId=${properties[0]?.id || ""}&purpose=monthly`}
                 style={{
-                  display: "flex",
+                  display: "inline-flex",
                   alignItems: "center",
                   gap: "6px",
                   padding: "8px 14px",
                   background: "#FFFFFF",
-                  color: "#475569",
-                  border: "1px solid #CBD5E1",
+                  color: "#0D9488",
+                  border: "1px solid #99F6E4",
                   borderRadius: "8px",
-                  fontWeight: 600,
+                  fontWeight: 700,
                   fontSize: "12px",
-                  cursor: "pointer",
+                  textDecoration: "none",
                 }}
               >
-                <Sparkles size={14} color="#059669" /> Advance Extension (+30d)
-              </button>
+                <Sparkles size={14} color="#0D9488" /> Checkout
+              </Link>
             </div>
           )}
         </div>
@@ -1001,27 +992,24 @@ export default function BusinessBillingPage() {
             </div>
 
             {hasDueProperties ? (
-              <button
-                onClick={() => {
-                  if (dueProperties.length > 0) setLicenseModalProperty(dueProperties[0]);
-                }}
+              <Link
+                href={`/business/checkout?propertyId=${dueProperties[0].id}&purpose=monthly`}
                 style={{
                   padding: "12px 22px",
-                  background: "#059669",
+                  background: "#0D9488",
                   color: "#FFFFFF",
-                  border: "none",
                   borderRadius: "10px",
                   fontWeight: 800,
                   fontSize: "13px",
-                  cursor: "pointer",
-                  boxShadow: "0 4px 6px -1px rgba(5, 150, 105, 0.25)",
-                  display: "flex",
+                  boxShadow: "0 4px 6px -1px rgba(13, 148, 136, 0.25)",
+                  display: "inline-flex",
                   alignItems: "center",
                   gap: "8px",
+                  textDecoration: "none",
                 }}
               >
                 <AlertCircle size={16} /> Pay Due SaaS License
-              </button>
+              </Link>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
                 <span
@@ -1039,26 +1027,24 @@ export default function BusinessBillingPage() {
                 >
                   <CheckCircle2 size={16} color="#16A34A" /> All Licenses Active & Paid
                 </span>
-                <button
-                  onClick={() => {
-                    if (properties.length > 0) setLicenseModalProperty(properties[0]);
-                  }}
+                <Link
+                  href={`/business/checkout?propertyId=${properties[0]?.id || ""}&purpose=monthly`}
                   style={{
-                    padding: "6px 12px",
+                    padding: "7px 14px",
                     background: "#FFFFFF",
-                    color: "#059669",
-                    border: "1px solid #A7F3D0",
-                    borderRadius: "6px",
+                    color: "#0D9488",
+                    border: "1px solid #99F6E4",
+                    borderRadius: "8px",
                     fontWeight: 700,
                     fontSize: "12px",
-                    cursor: "pointer",
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "5px",
+                    textDecoration: "none",
                   }}
                 >
-                  <Sparkles size={13} /> Optional Advance Extension
-                </button>
+                  <Sparkles size={13} /> Open App Checkout
+                </Link>
               </div>
             )}
           </div>
@@ -1188,25 +1174,24 @@ export default function BusinessBillingPage() {
                       </td>
                       <td style={{ padding: "16px 20px", textAlign: "right" }}>
                         {isPropDue ? (
-                          <button
-                            onClick={() => setLicenseModalProperty(prop)}
+                          <Link
+                            href={`/business/checkout?propertyId=${prop.id}&purpose=monthly`}
                             style={{
-                              padding: "8px 14px",
+                              padding: "8px 16px",
                               borderRadius: "8px",
-                              border: "none",
-                              background: "#059669",
+                              background: "#0D9488",
                               color: "#FFFFFF",
                               fontSize: "12px",
                               fontWeight: 700,
-                              cursor: "pointer",
                               display: "inline-flex",
                               alignItems: "center",
                               gap: "5px",
-                              boxShadow: "0 2px 4px rgba(5,150,105,0.2)",
+                              boxShadow: "0 2px 4px rgba(13,148,136,0.2)",
+                              textDecoration: "none",
                             }}
                           >
                             <CreditCard size={13} /> Pay Renewal
-                          </button>
+                          </Link>
                         ) : (
                           <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "8px" }}>
                             <span
@@ -1225,25 +1210,25 @@ export default function BusinessBillingPage() {
                             >
                               <CheckCircle2 size={12} /> Paid
                             </span>
-                            <button
-                              onClick={() => setLicenseModalProperty(prop)}
-                              title="Advance extension adds 30 days to your current subscription"
+                            <Link
+                              href={`/business/checkout?propertyId=${prop.id}&purpose=monthly`}
+                              title="Open app-style checkout screen"
                               style={{
-                                padding: "6px 10px",
-                                borderRadius: "6px",
+                                padding: "6px 12px",
+                                borderRadius: "8px",
                                 border: "1px solid #CBD5E1",
                                 background: "#FFFFFF",
-                                color: "#475569",
+                                color: "#0F766E",
                                 fontSize: "11px",
-                                fontWeight: 600,
-                                cursor: "pointer",
+                                fontWeight: 700,
                                 display: "inline-flex",
                                 alignItems: "center",
                                 gap: "4px",
+                                textDecoration: "none",
                               }}
                             >
-                              <Sparkles size={11} color="#059669" /> Advance Extension
-                            </button>
+                              <Sparkles size={11} color="#0D9488" /> Checkout
+                            </Link>
                           </div>
                         )}
                       </td>

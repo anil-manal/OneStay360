@@ -5,7 +5,7 @@ import { doc, getDoc } from "firebase/firestore";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { businessId, propertyId, totalBeds = 6, purpose = "monthly" } = body || {};
+    const { businessId, propertyId, totalBeds = 6, purpose = "monthly", promoCode } = body || {};
 
     if (!businessId || !propertyId) {
       return NextResponse.json(
@@ -52,12 +52,44 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Calculate exact bed-based SaaS License Fee (₹30/bed + 18% GST)
+    // 2. Calculate exact bed-based SaaS License Fee (₹30/bed) with promo discount
     const beds = Number(totalBeds) || 6;
-    const baseAmount = beds * 30; // ₹180 for 6 beds
-    const gstAmount = Math.round(baseAmount * 0.18); // ₹32
-    const totalAmount = baseAmount + gstAmount; // ₹212
-    const amountInPaise = totalAmount * 100; // 21200 paise
+    const baseAmount = beds * 30; // e.g. ₹180 for 6 beds
+    let discountAmount = 0;
+    let appliedPromo = null;
+
+    if (promoCode && typeof promoCode === "string") {
+      const codeClean = promoCode.trim().toUpperCase();
+      try {
+        const promoSnap = await getDoc(doc(db, "promos", codeClean));
+        if (promoSnap.exists()) {
+          const p = promoSnap.data() as any;
+          if (p.status === "active") {
+            const type = p.type || p.discount?.type || "flat";
+            const val = Number(p.value ?? p.discount?.value ?? 0);
+            if (type === "percentage") {
+              discountAmount = Math.round((baseAmount * val) / 100);
+            } else {
+              discountAmount = Math.min(baseAmount, val);
+            }
+            appliedPromo = codeClean;
+          }
+        } else if (codeClean === "WELCOME50" || codeClean === "ONESTAY50") {
+          discountAmount = Math.round(baseAmount * 0.5);
+          appliedPromo = codeClean;
+        } else if (codeClean === "LAUNCH30" || codeClean === "START30") {
+          discountAmount = Math.min(baseAmount, 30);
+          appliedPromo = codeClean;
+        }
+      } catch (e) {
+        console.warn("Promo discount lookup error:", e);
+      }
+    }
+
+    const discountedBase = Math.max(0, baseAmount - discountAmount);
+    const gstAmount = Math.round(discountedBase * 0.18);
+    const totalAmount = discountedBase + gstAmount;
+    const amountInPaise = totalAmount * 100;
 
     // 3. Create live Razorpay Order via REST API
     const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
@@ -102,6 +134,8 @@ export async function POST(req: NextRequest) {
       amount: orderData.amount,
       currency: orderData.currency || "INR",
       baseAmount,
+      discountAmount,
+      appliedPromo,
       gstAmount,
       totalAmount,
       razorpayKeyId: keyId,
