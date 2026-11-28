@@ -43,6 +43,8 @@ export interface PropertyData {
     securityDeposit?: number;
     oneTimeMaintenance?: number;
     maintenanceDeductedFromDeposit?: boolean;
+    chargeElectricitySeparately?: boolean;
+    electricityRatePerUnit?: number;
     maxSharing?: number;
     sharing?: Array<{ sharing: number; ac: number; nonAc: number }>;
   };
@@ -412,6 +414,8 @@ export interface NewPropertyInput {
     securityDeposit: number;
     oneTimeMaintenance: number;
     maintenanceDeductedFromDeposit: boolean;
+    chargeElectricitySeparately?: boolean;
+    electricityRatePerUnit?: number;
     noticePeriodDays: number;
     sharing: Array<{ sharing: number; ac: number; nonAc: number }>;
   };
@@ -488,9 +492,13 @@ export async function createCompleteProperty(
       securityDeposit: input.pricing.securityDeposit,
       oneTimeMaintenance: input.pricing.oneTimeMaintenance,
       maintenanceDeductedFromDeposit: input.pricing.maintenanceDeductedFromDeposit,
+      chargeElectricitySeparately: !!input.pricing.chargeElectricitySeparately,
+      electricityRatePerUnit: input.pricing.chargeElectricitySeparately ? (input.pricing.electricityRatePerUnit || 10) : 0,
       sharing: input.pricing.sharing,
       maxSharing: input.pricing.maxSharing,
     },
+    pricePerBed: 30, // OneStay360 flat platform fee: ₹30/bed/month
+    pricePerBedInr: 30,
     amenities: input.amenities,
     foodPlan: input.amenities.foodIncluded && input.foodPlan ? input.foodPlan : null,
     rules: input.rules,

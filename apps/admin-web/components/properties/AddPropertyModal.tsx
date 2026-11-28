@@ -77,6 +77,10 @@ export default function AddPropertyModal({
   const [oneTimeMaintenance, setOneTimeMaintenance] = useState<number>(1000);
   const [maintenanceDeductedFromDeposit, setMaintenanceDeductedFromDeposit] =
     useState<boolean>(false);
+  const [chargeElectricitySeparately, setChargeElectricitySeparately] =
+    useState<boolean>(false);
+  const [electricityRatePerUnit, setElectricityRatePerUnit] =
+    useState<number>(10);
   const [noticePeriodDays, setNoticePeriodDays] = useState<number>(30);
 
   // Step 3: Amenities
@@ -273,6 +277,8 @@ export default function AddPropertyModal({
           securityDeposit,
           oneTimeMaintenance,
           maintenanceDeductedFromDeposit,
+          chargeElectricitySeparately,
+          electricityRatePerUnit: chargeElectricitySeparately ? electricityRatePerUnit : 0,
           noticePeriodDays,
           sharing: sharingRows,
         },
@@ -719,6 +725,84 @@ export default function AddPropertyModal({
                 />
                 Deduct one-time maintenance from security deposit automatically on move-out
               </label>
+
+              {/* Electricity Policy - Business Choice */}
+              <div style={{ marginTop: "8px", padding: "16px", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "10px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                  <div>
+                    <h4 style={{ fontSize: "13px", fontWeight: 700, color: "#0F172A", margin: 0 }}>
+                      Electricity Billing Policy (Business Choice)
+                    </h4>
+                    <p style={{ fontSize: "11px", color: "#64748B", margin: "2px 0 0 0" }}>
+                      Choose whether electricity is bundled into monthly rent or metered separately.
+                    </p>
+                  </div>
+                  <span style={{ fontSize: "11px", fontWeight: 700, padding: "3px 8px", borderRadius: "6px", background: chargeElectricitySeparately ? "#FEF3C7" : "#ECFDF5", color: chargeElectricitySeparately ? "#B45309" : "#059669" }}>
+                    {chargeElectricitySeparately ? "Submetered" : "Included in Rent"}
+                  </span>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginTop: "10px" }}>
+                  <button
+                    type="button"
+                    onClick={() => setChargeElectricitySeparately(false)}
+                    style={{
+                      padding: "12px",
+                      borderRadius: "8px",
+                      border: !chargeElectricitySeparately ? "2px solid #059669" : "1px solid #CBD5E1",
+                      background: !chargeElectricitySeparately ? "#F0FDF4" : "#FFFFFF",
+                      textAlign: "left",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ fontSize: "12px", fontWeight: 700, color: !chargeElectricitySeparately ? "#059669" : "#334155" }}>
+                      ⚡ Included in Rent (Default)
+                    </div>
+                    <div style={{ fontSize: "11px", color: "#64748B", marginTop: "3px" }}>
+                      No submeter readings. Zero utility bills generated for tenants.
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setChargeElectricitySeparately(true)}
+                    style={{
+                      padding: "12px",
+                      borderRadius: "8px",
+                      border: chargeElectricitySeparately ? "2px solid #D97706" : "1px solid #CBD5E1",
+                      background: chargeElectricitySeparately ? "#FFFBEB" : "#FFFFFF",
+                      textAlign: "left",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ fontSize: "12px", fontWeight: 700, color: chargeElectricitySeparately ? "#D97706" : "#334155" }}>
+                      🔌 Charge Separately by Submeter
+                    </div>
+                    <div style={{ fontSize: "11px", color: "#64748B", marginTop: "3px" }}>
+                      Track submeter readings and bill electricity per unit (kWh).
+                    </div>
+                  </button>
+                </div>
+
+                {chargeElectricitySeparately && (
+                  <div style={{ marginTop: "12px", display: "flex", alignItems: "center", gap: "12px", background: "#FFFFFF", padding: "10px 14px", borderRadius: "8px", border: "1px solid #FCD34D" }}>
+                    <label style={{ fontSize: "12px", fontWeight: 700, color: "#334155", whiteSpace: "nowrap" }}>
+                      Electricity Rate (₹ per unit / kWh):
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={electricityRatePerUnit}
+                      onChange={(e) => setElectricityRatePerUnit(parseFloat(e.target.value) || 10)}
+                      style={{ width: "100px", padding: "6px 10px", border: "1px solid #CBD5E1", borderRadius: "6px", fontSize: "13px", fontWeight: 700 }}
+                    />
+                    <span style={{ fontSize: "11px", color: "#64748B" }}>
+                      Tenants will be billed units consumed × ₹{electricityRatePerUnit}/kWh each month.
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

@@ -1582,6 +1582,20 @@ export default function AddTenantModal({
                     <strong style={{ color: "#059669", fontSize: "14px" }}>₹{effectiveProratedRent.toLocaleString()}</strong>
                   </div>
 
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                      <span style={{ color: "#64748B" }}>Electricity (Utility Policy):</span>
+                      <div style={{ fontSize: "11px", color: currentProp?.pricing?.chargeElectricitySeparately ? "#B45309" : "#059669" }}>
+                        {currentProp?.pricing?.chargeElectricitySeparately
+                          ? `Submetered separately at ₹${currentProp.pricing.electricityRatePerUnit || 10}/kWh`
+                          : "Included in Rent (Zero Utility Invoices)"}
+                      </div>
+                    </div>
+                    <strong style={{ color: currentProp?.pricing?.chargeElectricitySeparately ? "#B45309" : "#059669" }}>
+                      {currentProp?.pricing?.chargeElectricitySeparately ? "Separate Submeter" : "₹0 (Included)"}
+                    </strong>
+                  </div>
+
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <div>
                       <span style={{ color: "#64748B" }}>Security Deposit:</span>
