@@ -45,7 +45,34 @@ export default function InvoicePrintView({ params }: { params: Promise<{ invoice
           return;
         }
 
-        // 3. Fallback to constructed invoice
+        // 3. Try enrollmentRequests (for move-in / active lease invoices)
+        const enrSnap = await getDoc(doc(db, "enrollmentRequests", invoiceId));
+        if (enrSnap.exists()) {
+          const dat = enrSnap.data();
+          setInvoice({
+            invoiceNumber: `INV-${invoiceId.slice(0, 8).toUpperCase()}`,
+            businessName: userProfile?.businessName || "OneStay",
+            propertyName: dat.propertyName || "PG Property",
+            propertyAddress: dat.propertyAddress || "",
+            residentName: dat.tenantName || "Resident",
+            roomBed: `Room ${dat.roomNumber || "—"} • Bed ${dat.bedNumber || dat.bedId || "—"}`,
+            month: dat.month || "Active Lease Cycle",
+            rentAmount: Number(dat.monthlyRent || 0),
+            electricityUnits: 0,
+            electricityRate: 10,
+            roommatesCount: 1,
+            electricityTotal: 0,
+            maintenance: Number(dat.maintenanceAmount || 0),
+            totalAmount: Number(dat.totalBillAmount || dat.totalFirstMonth || dat.monthlyRent || 0),
+            status: dat.status === "confirmed" || dat.status === "completed" ? "paid" : "pending",
+            paidAt: dat.confirmedAt?.toDate ? dat.confirmedAt.toDate().toLocaleString("en-IN") : undefined,
+            paymentMethod: dat.paymentMode === "cash_offline" ? "CASH_OFFLINE" : "CASHFREE_UPI",
+            cfPaymentId: dat.transactionId || dat.cfPaymentId || "—",
+          });
+          return;
+        }
+
+        // 4. Fallback to constructed invoice
         setInvoice({
           invoiceNumber: `INV-${invoiceId.slice(-6).toUpperCase()}`,
           businessName: userProfile?.businessName || "OneStay",

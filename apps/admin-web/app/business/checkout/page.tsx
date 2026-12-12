@@ -5,6 +5,9 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { fetchBusinessProperties, PropertyData } from "@/lib/data-service";
+import { collection, getDocs, limit, query, where } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { db, functions } from "@/lib/firebase";
 import {
   ArrowLeft,
   Award,
@@ -21,14 +24,25 @@ import {
 function CheckoutContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { userProfile } = useAuth();
+  const { user, userProfile } = useAuth();
   const businessId = userProfile?.businessId || "BUS0000001";
 
   const paramPropertyId = searchParams.get("propertyId") || "";
   const paramPurpose = (searchParams.get("purpose") as "monthly" | "activation") || "monthly";
+  const paramInvoiceId = searchParams.get("invoiceId") || "";
 
   const [property, setProperty] = useState<PropertyData | null>(null);
   const [purpose, setPurpose] = useState<"monthly" | "activation">(paramPurpose);
+  const [unpaidInvoiceId, setUnpaidInvoiceId] = useState<string | null>(paramInvoiceId || null);
+  const [useCloudEngine, setUseCloudEngine] = useState(false);
+  const [serverQuote, setServerQuote] = useState<{
+    pricePerBed: number;
+    planName: string;
+    baseAmount: number;
+    discountAmount: number;
+    gstAmount: number;
+    totalAmount: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [promoCode, setPromoCode] = useState("");
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
@@ -41,7 +55,7 @@ function CheckoutContent() {
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
 
-  // Load property
+  // Load property, unpaid invoice status, and initial quote
   useEffect(() => {
     async function loadData() {
       try {
@@ -49,7 +63,85 @@ function CheckoutContent() {
         const props = await fetchBusinessProperties(businessId);
         if (props.length > 0) {
           const matched = props.find((p) => p.id === paramPropertyId || p.propertyId === paramPropertyId);
-          setProperty(matched || props[0]);
+          const targetProp = matched || props[0];
+          setProperty(targetProp);
+
+          const effectivePurpose: "monthly" | "activation" =
+            targetProp.status !== "active" ? "activation" : paramPurpose;
+          setPurpose(effectivePurpose);
+
+          let foundInvoiceId = paramInvoiceId || null;
+          if (effectivePurpose === "monthly" && !foundInvoiceId && user) {
+            try {
+              const invSnap = await getDocs(
+                query(
+                  collection(db, "billing_invoices"),
+                  where("businessId", "==", businessId),
+                  where("propertyId", "==", targetProp.id),
+                  where("status", "in", ["issued", "due", "grace", "past_due"]),
+                  limit(1)
+                )
+              );
+              if (!invSnap.empty) {
+                foundInvoiceId = invSnap.docs[0].id;
+              }
+            } catch (invErr) {
+              console.warn("Could not query billing_invoices:", invErr);
+            }
+          }
+          setUnpaidInvoiceId(foundInvoiceId);
+
+          const canUseCloudFn = Boolean(user && (effectivePurpose === "activation" || foundInvoiceId));
+          setUseCloudEngine(canUseCloudFn);
+
+          if (canUseCloudFn) {
+            try {
+              const quoteFn = httpsCallable<any, any>(functions, "createCheckoutQuote");
+              const res = await quoteFn({
+                businessId,
+                propertyId: targetProp.id,
+                purpose: effectivePurpose,
+                invoiceId: foundInvoiceId || undefined,
+              });
+              const q = res?.data;
+              if (q) {
+                setServerQuote({
+                  pricePerBed: Number(q.plan?.pricePerBedInr || 30),
+                  planName: q.plan?.name || "Standard SaaS Plan",
+                  baseAmount: Number(q.baseAmount || 0),
+                  discountAmount: Number(q.discountAmount || 0),
+                  gstAmount: 0,
+                  totalAmount: Number(q.finalAmount || 0),
+                });
+              }
+            } catch (cfErr) {
+              console.warn("Cloud checkout quote unavailable, using API quote:", cfErr);
+              setUseCloudEngine(false);
+            }
+          } else {
+            try {
+              const qRes = await fetch("/api/razorpay/quote", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  businessId,
+                  propertyId: targetProp.id,
+                  includeGst: true,
+                }),
+              });
+              if (qRes.ok) {
+                const q = await qRes.json();
+                setServerQuote({
+                  pricePerBed: Number(q.pricePerBed || 30),
+                  planName: q.planName || "Standard SaaS Plan",
+                  baseAmount: Number(q.baseAmount || 0),
+                  discountAmount: Number(q.discountAmount || 0),
+                  gstAmount: Number(q.gstAmount || 0),
+                  totalAmount: Number(q.totalAmount || 0),
+                });
+              }
+            } catch (_) {}
+          }
         }
       } catch (err) {
         console.error("Failed to load property:", err);
@@ -58,14 +150,16 @@ function CheckoutContent() {
       }
     }
     loadData();
-  }, [businessId, paramPropertyId]);
+  }, [businessId, paramPropertyId, paramPurpose, paramInvoiceId, user]);
 
   const totalBeds = property?.totalBeds || 6;
-  const pricePerBed = 30; // ₹30/bed/month
-  const baseAmount = totalBeds * pricePerBed;
-  const discountedBase = Math.max(0, baseAmount - discountAmount);
-  const gstAmount = Math.round(discountedBase * 0.18);
-  const totalAmount = discountedBase + gstAmount;
+  const pricePerBed = serverQuote?.pricePerBed ?? 30;
+  const planName = serverQuote?.planName ?? "Standard SaaS Plan";
+  const baseAmount = serverQuote?.baseAmount ?? totalBeds * pricePerBed;
+  const effectiveDiscount = serverQuote ? serverQuote.discountAmount : discountAmount;
+  const discountedBase = Math.max(0, baseAmount - effectiveDiscount);
+  const gstAmount = serverQuote ? serverQuote.gstAmount : Math.round(discountedBase * 0.18);
+  const totalAmount = serverQuote ? serverQuote.totalAmount : discountedBase + gstAmount;
 
   const isDue =
     property?.billingStatus === "due" ||
@@ -82,37 +176,63 @@ function CheckoutContent() {
     return `${y}-${m}-${d}`;
   };
 
-  // Promo application
+  // Server-backed promo validation (Cloud Function quote or /api/razorpay/quote)
   const handleApplyPromo = async () => {
+    if (!property) return;
     const cleanCode = promoCode.trim().toUpperCase();
-    if (!cleanCode) {
-      setAppliedPromo(null);
-      setDiscountAmount(0);
-      setPromoError(null);
-      return;
-    }
 
     setQuoteLoading(true);
     setPromoError(null);
 
     try {
-      // Test promo with local rules or backend
-      if (cleanCode === "WELCOME50" || cleanCode === "ONESTAY50") {
-        const disc = Math.round(baseAmount * 0.5);
-        setDiscountAmount(disc);
-        setAppliedPromo(cleanCode);
-      } else if (cleanCode === "LAUNCH30" || cleanCode === "START30") {
-        const disc = Math.min(baseAmount, 30);
-        setDiscountAmount(disc);
-        setAppliedPromo(cleanCode);
+      if (useCloudEngine && user) {
+        const quoteFn = httpsCallable<any, any>(functions, "createCheckoutQuote");
+        const res = await quoteFn({
+          businessId,
+          propertyId: property.id,
+          purpose,
+          promoCode: cleanCode || undefined,
+          invoiceId: unpaidInvoiceId || undefined,
+        });
+        const q = res?.data;
+        setServerQuote({
+          pricePerBed: Number(q.plan?.pricePerBedInr || 30),
+          planName: q.plan?.name || "Standard SaaS Plan",
+          baseAmount: Number(q.baseAmount || baseAmount),
+          discountAmount: Number(q.discountAmount || 0),
+          gstAmount: 0,
+          totalAmount: Number(q.finalAmount || baseAmount),
+        });
+        setDiscountAmount(Number(q.discountAmount || 0));
+        setAppliedPromo(cleanCode ? q.promo?.code || cleanCode : null);
       } else {
-        // Query /api/razorpay/create-order or check validation
-        setPromoError("Promo code not valid or expired");
-        setAppliedPromo(null);
-        setDiscountAmount(0);
+        const qRes = await fetch("/api/razorpay/quote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            businessId,
+            propertyId: property.id,
+            promoCode: cleanCode || undefined,
+            includeGst: true,
+          }),
+        });
+        const qData = await qRes.json();
+        if (!qRes.ok) {
+          throw new Error(qData?.error || "Promo code not valid or expired");
+        }
+        setServerQuote({
+          pricePerBed: Number(qData.pricePerBed || 30),
+          planName: qData.planName || "Standard SaaS Plan",
+          baseAmount: Number(qData.baseAmount || baseAmount),
+          discountAmount: Number(qData.discountAmount || 0),
+          gstAmount: Number(qData.gstAmount || 0),
+          totalAmount: Number(qData.totalAmount || baseAmount),
+        });
+        setDiscountAmount(Number(qData.discountAmount || 0));
+        setAppliedPromo(qData.appliedPromo || null);
       }
     } catch (e: any) {
-      setPromoError("Promo not valid");
+      setPromoError(e?.message || "Promo not valid");
       setAppliedPromo(null);
       setDiscountAmount(0);
     } finally {
@@ -145,27 +265,42 @@ function CheckoutContent() {
         throw new Error("Unable to load Razorpay payment SDK. Please check your internet connection.");
       }
 
-      // 1. Call /api/razorpay/create-order
-      const orderRes = await fetch("/api/razorpay/create-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let orderData: any = null;
+
+      if (useCloudEngine && user) {
+        const createOrderFn = httpsCallable<any, any>(functions, "createActivationOrder");
+        const fnRes = await createOrderFn({
           businessId,
           propertyId: property.id,
-          totalBeds,
           purpose,
           promoCode: appliedPromo || undefined,
-        }),
-      });
+          clientFinalAmount: totalAmount,
+          invoiceId: unpaidInvoiceId || undefined,
+        });
+        orderData = fnRes?.data;
+      } else {
+        // 1. Call /api/razorpay/create-order (server computes authoritative bed count & total)
+        const orderRes = await fetch("/api/razorpay/create-order", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            businessId,
+            propertyId: property.id,
+            purpose,
+            promoCode: appliedPromo || undefined,
+            includeGst: true,
+          }),
+        });
 
-      const contentType = orderRes.headers.get("content-type") || "";
-      if (!contentType.includes("application/json")) {
-        throw new Error("Payment server returned an invalid response. Please retry in a moment.");
-      }
+        const contentType = orderRes.headers.get("content-type") || "";
+        if (!contentType.includes("application/json")) {
+          throw new Error("Payment server returned an invalid response. Please retry in a moment.");
+        }
 
-      const orderData = await orderRes.json();
-      if (!orderRes.ok || !orderData?.orderId || !orderData?.razorpayKeyId) {
-        throw new Error(orderData?.error || "Could not initialize Razorpay order from server.");
+        orderData = await orderRes.json();
+        if (!orderRes.ok || !orderData?.orderId || !orderData?.razorpayKeyId) {
+          throw new Error(orderData?.error || "Could not initialize Razorpay order from server.");
+        }
       }
 
       // 2. Open live Razorpay modal with Flutter-matching options
@@ -204,22 +339,31 @@ function CheckoutContent() {
         handler: async function (response: any) {
           try {
             setProcessingPayment(true);
-            // 3. Confirm with /api/razorpay/verify-payment
-            const verifyRes = await fetch("/api/razorpay/verify-payment", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                businessId,
-                propertyId: property.id,
+            if (useCloudEngine && user) {
+              const confirmFn = httpsCallable<any, any>(functions, "confirmActivationPayment");
+              await confirmFn({
                 orderId: response.razorpay_order_id,
                 paymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
-              }),
-            });
+              });
+            } else {
+              // 3. Confirm with /api/razorpay/verify-payment
+              const verifyRes = await fetch("/api/razorpay/verify-payment", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  businessId,
+                  propertyId: property.id,
+                  orderId: response.razorpay_order_id,
+                  paymentId: response.razorpay_payment_id,
+                  razorpaySignature: response.razorpay_signature,
+                }),
+              });
 
-            const verifyData = await verifyRes.json();
-            if (!verifyRes.ok) {
-              throw new Error(verifyData?.error || "Payment signature verification failed.");
+              const verifyData = await verifyRes.json();
+              if (!verifyRes.ok) {
+                throw new Error(verifyData?.error || "Payment signature verification failed.");
+              }
             }
 
             setPaymentId(response.razorpay_payment_id);
@@ -305,9 +449,9 @@ function CheckoutContent() {
           )}
         </div>
 
-        <div style={{ display: "flex", gap: "10px", justifyContent: "center" }}>
+        <div style={{ display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap" }}>
           <Link
-            href="/business/billing"
+            href={`/business/property/${property.id}?tab=license`}
             style={{
               padding: "12px 24px",
               background: "#0D9488",
@@ -318,7 +462,7 @@ function CheckoutContent() {
               textDecoration: "none",
             }}
           >
-            Return to Billing Ledger
+            Return to Property License
           </Link>
           <Link
             href="/business/properties"
@@ -460,7 +604,7 @@ function CheckoutContent() {
           </div>
           <div>
             <div style={{ fontWeight: 700, fontSize: "14px", color: "#0F172A" }}>
-              Standard SaaS Plan
+              {planName}
             </div>
             <div style={{ fontSize: "12px", color: "#475569" }}>
               ₹{pricePerBed} per bed · {totalBeds} beds
@@ -527,7 +671,7 @@ function CheckoutContent() {
         )}
         {appliedPromo && (
           <div style={{ marginTop: "8px", fontSize: "12px", color: "#16A34A", fontWeight: 600 }}>
-            ✓ Promo code {appliedPromo} applied (-₹{discountAmount})
+            ✓ Promo code {appliedPromo} applied (-₹{effectiveDiscount})
           </div>
         )}
       </div>
@@ -583,14 +727,14 @@ function CheckoutContent() {
 
         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "10px", fontSize: "14px", color: "#334155" }}>
           <span>Discount</span>
-          <span style={{ fontWeight: 600, color: discountAmount > 0 ? "#16A34A" : "#64748B" }}>
-            {discountAmount > 0 ? `-₹${discountAmount}` : "—"}
+          <span style={{ fontWeight: 600, color: effectiveDiscount > 0 ? "#16A34A" : "#64748B" }}>
+            {effectiveDiscount > 0 ? `-₹${effectiveDiscount}` : "—"}
           </span>
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "10px", fontSize: "14px", color: "#334155" }}>
-          <span>GST (18%)</span>
-          <span style={{ fontWeight: 600 }}>₹{gstAmount}</span>
+          <span>{useCloudEngine ? "Tax / GST" : "GST (18%)"}</span>
+          <span style={{ fontWeight: 600 }}>{useCloudEngine ? "Included" : `₹${gstAmount}`}</span>
         </div>
 
         <div style={{ height: "1px", background: "#E2E8F0", margin: "14px 0" }} />

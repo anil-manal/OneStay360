@@ -376,9 +376,28 @@ export default function BusinessPropertiesPage() {
                         style={{
                           fontSize: "11px",
                           fontWeight: 700,
-                          color: "#059669",
-                          background: "#F0FDF4",
-                          border: "1px solid #BBF7D0",
+                          color:
+                            prop.billingStatus === "due" ||
+                            prop.billingStatus === "grace" ||
+                            prop.billingStatus === "past_due" ||
+                            prop.billingStatus === "suspended"
+                              ? "#DC2626"
+                              : "#059669",
+                          background:
+                            prop.billingStatus === "due" ||
+                            prop.billingStatus === "grace" ||
+                            prop.billingStatus === "past_due" ||
+                            prop.billingStatus === "suspended"
+                              ? "#FEF2F2"
+                              : "#F0FDF4",
+                          border: `1px solid ${
+                            prop.billingStatus === "due" ||
+                            prop.billingStatus === "grace" ||
+                            prop.billingStatus === "past_due" ||
+                            prop.billingStatus === "suspended"
+                              ? "#FECACA"
+                              : "#BBF7D0"
+                          }`,
                           padding: "2px 8px",
                           borderRadius: "6px",
                           display: "inline-flex",
@@ -386,7 +405,13 @@ export default function BusinessPropertiesPage() {
                           gap: "4px",
                         }}
                       >
-                        <ShieldCheck size={12} /> SaaS License Active
+                        <ShieldCheck size={12} />{" "}
+                        {prop.billingStatus === "due" ||
+                        prop.billingStatus === "grace" ||
+                        prop.billingStatus === "past_due" ||
+                        prop.billingStatus === "suspended"
+                          ? `License ${prop.billingStatus.replace("_", " ").toUpperCase()}`
+                          : "SaaS License Active"}
                       </span>
                     </div>
                     <h3 style={{ fontSize: "18px", fontWeight: 800, color: "#0F172A", margin: "6px 0 2px 0" }}>

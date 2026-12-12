@@ -92,6 +92,9 @@ export interface RoomData {
   hasAC: boolean;
   status: string;
   gender?: string;
+  submeterPrev?: number;
+  submeterCurr?: number;
+  submeterRate?: number;
   beds?: BedData[];
 }
 
@@ -246,6 +249,9 @@ export async function fetchPropertyWithLayout(
         city: data.city || "Pune",
         address: data.address || "City Center",
         status: (data.status as any) || "active",
+        billingStatus: data.billingStatus || "paid",
+        nextBillingDate: data.nextBillingDate || data.activeUntil || null,
+        activeUntil: data.activeUntil || data.nextBillingDate || null,
         totalRooms: data.totalRooms || totals.rooms || 2,
         totalBeds: data.totalBeds || totals.beds || 6,
         occupiedBeds: data.occupiedBeds || 3,
@@ -288,6 +294,9 @@ export async function fetchPropertyWithLayout(
             hasAC: rData.hasAC ?? true,
             status: rData.status || "available",
             gender: rData.gender || "Co-ed",
+            submeterPrev: typeof rData.submeterPrev === "number" ? rData.submeterPrev : undefined,
+            submeterCurr: typeof rData.submeterCurr === "number" ? rData.submeterCurr : undefined,
+            submeterRate: typeof rData.submeterRate === "number" ? rData.submeterRate : undefined,
             beds,
           });
         }

@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { fetchBusinessProperties, PropertyData } from "@/lib/data-service";
-import { collection, getDocs, query, where } from "firebase/firestore";
+import { collection, getDocs, query, where, doc, updateDoc, setDoc, addDoc, serverTimestamp } from "firebase/firestore";
 import { db, functions } from "@/lib/firebase";
 import { httpsCallable } from "firebase/functions";
 import {
@@ -32,6 +32,7 @@ interface InvoiceItem {
   invoiceNumber: string;
   residentName: string;
   residentPhone: string;
+  propertyId?: string;
   propertyName: string;
   roomBed: string;
   month: string;
@@ -46,10 +47,13 @@ interface InvoiceItem {
   paymentRef?: string;
   paidAt?: string;
   dueDate: string;
+  sourceType: "enrollment" | "rent_invoice" | "nested_rent_invoice" | "submeter";
+  tenantId?: string;
+  cashfreePaymentUrl?: string;
 }
 
 export default function BusinessBillingPage() {
-  const { userProfile } = useAuth();
+  const { user, userProfile } = useAuth();
   const businessId = userProfile?.businessId || "BUS0000001";
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
   const [properties, setProperties] = useState<PropertyData[]>([]);
@@ -73,35 +77,153 @@ export default function BusinessBillingPage() {
         }
 
         // 2. Fetch from enrollmentRequests where businessId matches and bill/rent was generated
+        const seenIds = new Set<string>();
         try {
-          const enrSnap = await getDocs(collection(db, "enrollmentRequests"));
+          const enrSnap = await getDocs(
+            query(collection(db, "enrollmentRequests"), where("businessId", "==", businessId))
+          );
           enrSnap.forEach((d) => {
             const dat = d.data();
-            if (dat.businessId === businessId && (dat.status === "confirmed" || dat.status === "completed" || dat.billSentAt)) {
+            if (dat.status === "confirmed" || dat.status === "completed" || dat.billSentAt) {
+              seenIds.add(d.id);
+              const isPaid = dat.status === "confirmed" || dat.status === "completed" || dat.paymentStatus === "paid";
               invList.push({
                 id: d.id,
                 invoiceNumber: `INV-${d.id.slice(0, 8).toUpperCase()}`,
                 residentName: dat.tenantName || "Resident",
-                residentPhone: dat.tenantPhone || "No Phone",
-                propertyName: dat.propertyName || "Ram Nivas PG",
-                roomBed: `Room ${dat.roomNumber || "101"} • Bed ${dat.bedNumber || "1"}`,
-                month: "Active Lease Cycle",
-                baseRent: dat.monthlyRent || 7000,
+                residentPhone: dat.tenantPhone || dat.phone || "No Phone",
+                propertyId: dat.propertyId,
+                propertyName: dat.propertyName || "PG Property",
+                roomBed: `Room ${dat.roomNumber || "101"} • Bed ${dat.bedNumber || dat.bedId || "1"}`,
+                month: "Move-in / Active Cycle",
+                baseRent: Number(dat.monthlyRent || 7000),
                 electricityUnits: 0,
                 electricityRate: 10,
                 electricityTotal: 0,
-                amenityFees: dat.maintenanceAmount || 0,
-                totalAmount: dat.totalBillAmount || dat.totalFirstMonth || dat.monthlyRent || 7000,
-                status: dat.status === "confirmed" ? "paid" : "pending",
-                paymentMethod: dat.paymentMode === "upi_manual" ? "CASHFREE_UPI" : "CASH_OFFLINE",
-                paymentRef: dat.transactionId || undefined,
-                paidAt: dat.confirmedAt?.toDate ? dat.confirmedAt.toDate().toLocaleDateString() : undefined,
+                amenityFees: Number(dat.maintenanceAmount || 0),
+                totalAmount: Number(dat.totalBillAmount || dat.totalFirstMonth || dat.monthlyRent || 7000),
+                status: isPaid ? "paid" : "pending",
+                paymentMethod:
+                  dat.paymentMode === "cash_offline"
+                    ? "CASH_OFFLINE"
+                    : dat.paymentMode === "upi_manual" || dat.paymentProvider === "cashfree"
+                    ? "CASHFREE_UPI"
+                    : isPaid
+                    ? "CASH_OFFLINE"
+                    : undefined,
+                paymentRef: dat.transactionId || dat.cfPaymentId || undefined,
+                paidAt: dat.confirmedAt?.toDate
+                  ? dat.confirmedAt.toDate().toLocaleDateString()
+                  : dat.paidAt?.toDate
+                  ? dat.paidAt.toDate().toLocaleDateString()
+                  : undefined,
                 dueDate: "5th of month",
+                sourceType: "enrollment",
+                tenantId: dat.tenantId,
+                cashfreePaymentUrl: dat.cashfreePaymentUrl,
               });
             }
           });
         } catch (e) {
           console.warn("Could not load enrollment bills:", e);
+        }
+
+        // 3. Fetch root rentInvoices for this business
+        try {
+          const rentSnap = await getDocs(
+            query(collection(db, "rentInvoices"), where("businessId", "==", businessId))
+          );
+          rentSnap.forEach((d) => {
+            if (seenIds.has(d.id)) return;
+            seenIds.add(d.id);
+            const dat = d.data();
+            const rawStatus = String(dat.status || "pending").toLowerCase();
+            const mappedStatus: "paid" | "pending" | "overdue" =
+              rawStatus === "paid" ? "paid" : rawStatus === "overdue" ? "overdue" : "pending";
+            invList.push({
+              id: d.id,
+              invoiceNumber: dat.invoiceNumber || `RENT-${d.id.slice(0, 6).toUpperCase()}`,
+              residentName: dat.tenantName || dat.residentName || "Resident",
+              residentPhone: dat.tenantPhone || "No Phone",
+              propertyId: dat.propertyId,
+              propertyName: dat.propertyName || "PG Property",
+              roomBed: dat.roomBed || `Room ${dat.roomNumber || "—"} • Bed ${dat.bedNumber || "—"}`,
+              month: dat.month || dat.monthYear || "Monthly Rent",
+              baseRent: Number(dat.baseRent || dat.rentAmount || dat.amount || 0),
+              electricityUnits: Number(dat.electricityUnits || 0),
+              electricityRate: Number(dat.electricityRate || 10),
+              electricityTotal: Number(dat.electricityTotal || 0),
+              amenityFees: Number(dat.maintenance || dat.amenityFees || 0),
+              totalAmount: Number(dat.totalAmount || dat.amount || 0),
+              status: mappedStatus,
+              paymentMethod:
+                dat.paymentMethod === "CASH_OFFLINE"
+                  ? "CASH_OFFLINE"
+                  : mappedStatus === "paid"
+                  ? "CASHFREE_UPI"
+                  : undefined,
+              paymentRef: dat.cfPaymentId || dat.transactionId || undefined,
+              paidAt: dat.paidAt?.toDate ? dat.paidAt.toDate().toLocaleDateString() : undefined,
+              dueDate: dat.dueDate?.toDate ? dat.dueDate.toDate().toLocaleDateString() : "5th of month",
+              sourceType: "rent_invoice",
+              tenantId: dat.tenantId,
+              cashfreePaymentUrl: dat.cashfreePaymentUrl,
+            });
+          });
+        } catch (e) {
+          console.warn("Could not load rentInvoices:", e);
+        }
+
+        // 4. Fetch nested tenant rent_invoices + submeter_bills
+        try {
+          const tenantsSnap = await getDocs(collection(db, "businesses", businessId, "tenants"));
+          await Promise.all(
+            tenantsSnap.docs.map(async (tDoc) => {
+              const tData = tDoc.data();
+              const rInvSnap = await getDocs(
+                collection(db, "businesses", businessId, "tenants", tDoc.id, "rent_invoices")
+              );
+              rInvSnap.forEach((invDoc) => {
+                if (seenIds.has(invDoc.id)) return;
+                seenIds.add(invDoc.id);
+                const dat = invDoc.data();
+                const rawStatus = String(dat.status || "unpaid").toLowerCase();
+                const mappedStatus: "paid" | "pending" | "overdue" =
+                  rawStatus === "paid" ? "paid" : rawStatus === "overdue" ? "overdue" : "pending";
+                invList.push({
+                  id: invDoc.id,
+                  invoiceNumber: `RENT-${invDoc.id.slice(0, 6).toUpperCase()}`,
+                  residentName: tData.fullName || tData.name || "Resident",
+                  residentPhone: tData.phone || "No Phone",
+                  propertyId: dat.propertyId || tData.propertyId,
+                  propertyName: tData.propertyName || "PG Property",
+                  roomBed: `Room ${tData.roomNumber || "—"} • Bed ${tData.bedNumber || "—"}`,
+                  month: dat.month || "Monthly Rent",
+                  baseRent: Number(dat.amount || tData.monthlyRent || 0),
+                  electricityUnits: 0,
+                  electricityRate: 10,
+                  electricityTotal: 0,
+                  amenityFees: 0,
+                  totalAmount: Number(dat.amount || tData.monthlyRent || 0),
+                  status: mappedStatus,
+                  paymentMethod:
+                    dat.mode === "cash" || dat.paymentMethod === "CASH_OFFLINE"
+                      ? "CASH_OFFLINE"
+                      : mappedStatus === "paid"
+                      ? "CASHFREE_UPI"
+                      : undefined,
+                  paymentRef: dat.transactionId || dat.cfPaymentId || undefined,
+                  paidAt: dat.paidAt?.toDate ? dat.paidAt.toDate().toLocaleDateString() : undefined,
+                  dueDate: dat.dueDate?.toDate ? dat.dueDate.toDate().toLocaleDateString() : "5th of month",
+                  sourceType: "nested_rent_invoice",
+                  tenantId: tDoc.id,
+                  cashfreePaymentUrl: dat.cashfreePaymentUrl,
+                });
+              });
+            })
+          );
+        } catch (e) {
+          console.warn("Could not load nested tenant rent_invoices:", e);
         }
 
         setInvoices(invList);
@@ -120,7 +242,9 @@ export default function BusinessBillingPage() {
   const [isCashSubmitting, setIsCashSubmitting] = useState(false);
 
   const [linkCopiedId, setLinkCopiedId] = useState<string | null>(null);
-  const [bulkDispatchDone, setBulkDispatchDone] = useState(false);
+  const [copyingLinkId, setCopyingLinkId] = useState<string | null>(null);
+  const [bulkDispatchDone, setBulkDispatchDone] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Financial aggregates (Tenant Rent Ledger)
   const totalBilled = invoices.reduce((s, i) => s + i.totalAmount, 0);
@@ -149,39 +273,182 @@ export default function BusinessBillingPage() {
     return matchesSearch && matchesStatus && matchesProp;
   });
 
-  const handleRecordCash = () => {
+  const handleRecordCash = async () => {
     if (!cashModalInvoice) return;
     setIsCashSubmitting(true);
-    setTimeout(() => {
+    setActionError(null);
+
+    const receiptRef = cashReceiptNote.trim() || `CASH-${Date.now().toString().slice(-4)}`;
+
+    try {
+      const nowServer = serverTimestamp();
+
+      // 1. Update authoritative source invoice document in Firestore
+      if (cashModalInvoice.sourceType === "enrollment") {
+        await updateDoc(doc(db, "enrollmentRequests", cashModalInvoice.id), {
+          status: "confirmed",
+          paymentStatus: "paid",
+          paymentMode: "cash_offline",
+          paymentMethod: "CASH_OFFLINE",
+          transactionId: receiptRef,
+          confirmedAt: nowServer,
+          paidAt: nowServer,
+          recordedBy: user?.uid || "owner",
+          updatedAt: nowServer,
+        });
+      } else if (cashModalInvoice.sourceType === "rent_invoice") {
+        await updateDoc(doc(db, "rentInvoices", cashModalInvoice.id), {
+          status: "paid",
+          paymentMethod: "CASH_OFFLINE",
+          transactionId: receiptRef,
+          paidAt: nowServer,
+          recordedBy: user?.uid || "owner",
+          updatedAt: nowServer,
+        });
+      } else if (cashModalInvoice.sourceType === "nested_rent_invoice" && cashModalInvoice.tenantId) {
+        await updateDoc(
+          doc(db, "businesses", businessId, "tenants", cashModalInvoice.tenantId, "rent_invoices", cashModalInvoice.id),
+          {
+            status: "paid",
+            mode: "cash",
+            paymentMethod: "CASH_OFFLINE",
+            transactionId: receiptRef,
+            paidAt: nowServer,
+            recordedBy: user?.uid || "owner",
+            updatedAt: nowServer,
+          }
+        );
+      }
+
+      // 2. Write tenant payment ledger record so onPaymentCreated push trigger notifies the resident
+      if (cashModalInvoice.tenantId) {
+        await addDoc(collection(db, "businesses", businessId, "tenants", cashModalInvoice.tenantId, "payments"), {
+          amount: cashModalInvoice.totalAmount,
+          month: cashModalInvoice.month,
+          mode: "cash",
+          paymentMethod: "CASH_OFFLINE",
+          receiptRef,
+          invoiceId: cashModalInvoice.id,
+          status: "paid",
+          recordedBy: user?.uid || "owner",
+          createdAt: nowServer,
+        });
+      }
+
+      // 3. Record printable official receipt under business receipts
+      await setDoc(doc(db, "businesses", businessId, "receipts", cashModalInvoice.id), {
+        receiptId: cashModalInvoice.id,
+        invoiceNumber: cashModalInvoice.invoiceNumber,
+        residentName: cashModalInvoice.residentName,
+        residentPhone: cashModalInvoice.residentPhone,
+        propertyName: cashModalInvoice.propertyName,
+        roomBed: cashModalInvoice.roomBed,
+        month: cashModalInvoice.month,
+        rentAmount: cashModalInvoice.baseRent,
+        electricityUnits: cashModalInvoice.electricityUnits,
+        electricityRate: cashModalInvoice.electricityRate,
+        electricityTotal: cashModalInvoice.electricityTotal,
+        maintenance: cashModalInvoice.amenityFees,
+        totalAmount: cashModalInvoice.totalAmount,
+        status: "paid",
+        paymentMethod: "CASH_OFFLINE",
+        cfPaymentId: receiptRef,
+        paidAt: new Date().toLocaleString("en-IN"),
+        createdAt: nowServer,
+      });
+
       setInvoices((prev) =>
         prev.map((item) =>
           item.id === cashModalInvoice.id
             ? {
-              ...item,
-              status: "paid",
-              paymentMethod: "CASH_OFFLINE",
-              paymentRef: cashReceiptNote || `CASH-${Date.now().toString().slice(-4)}`,
-              paidAt: new Date().toISOString().replace("T", " ").slice(0, 16),
-            }
+                ...item,
+                status: "paid",
+                paymentMethod: "CASH_OFFLINE",
+                paymentRef: receiptRef,
+                paidAt: new Date().toISOString().replace("T", " ").slice(0, 16),
+              }
             : item
         )
       );
-      setIsCashSubmitting(false);
       setCashModalInvoice(null);
       setCashReceiptNote("");
-    }, 600);
+    } catch (err: any) {
+      console.error("Failed to record cash payment:", err);
+      setActionError(err?.message || "Could not persist cash receipt to Firestore. Please verify permissions.");
+    } finally {
+      setIsCashSubmitting(false);
+    }
   };
 
-  const handleCopyLink = (inv: InvoiceItem) => {
-    const paymentLink = `https://onestay360.in/pay/${inv.id.toLowerCase()}`;
-    navigator.clipboard.writeText(paymentLink);
-    setLinkCopiedId(inv.id);
-    setTimeout(() => setLinkCopiedId(null), 2500);
+  const handleCopyLink = async (inv: InvoiceItem) => {
+    setCopyingLinkId(inv.id);
+    setActionError(null);
+    let paymentLink = inv.cashfreePaymentUrl || "";
+
+    try {
+      if (!paymentLink) {
+        const createSession = httpsCallable<any, any>(functions, "createCashfreePaymentSession");
+        const payload =
+          inv.sourceType === "enrollment"
+            ? { businessId, enrollmentRequestId: inv.id, tenantId: inv.tenantId }
+            : inv.sourceType === "rent_invoice"
+            ? { businessId, rentInvoiceId: inv.id, tenantId: inv.tenantId }
+            : {
+                businessId,
+                tenantId: inv.tenantId,
+                amount: inv.totalAmount,
+                customerName: inv.residentName,
+                customerPhone: inv.residentPhone,
+                purpose: `${inv.month} Rent (${inv.invoiceNumber})`,
+              };
+        const res = await createSession(payload);
+        if (res?.data?.paymentUrl) {
+          paymentLink = res.data.paymentUrl;
+          setInvoices((prev) =>
+            prev.map((item) => (item.id === inv.id ? { ...item, cashfreePaymentUrl: paymentLink } : item))
+          );
+        }
+      }
+    } catch (err) {
+      console.warn("Cashfree link generation fallback to hosted invoice pay route:", err);
+    }
+
+    if (!paymentLink && typeof window !== "undefined") {
+      paymentLink = `${window.location.origin}/pay/${inv.id}`;
+    }
+
+    if (paymentLink && typeof navigator !== "undefined" && navigator.clipboard) {
+      await navigator.clipboard.writeText(paymentLink);
+      setLinkCopiedId(inv.id);
+      setTimeout(() => setLinkCopiedId(null), 2500);
+    }
+    setCopyingLinkId(null);
   };
 
-  const handleBulkDispatch = () => {
-    setBulkDispatchDone(true);
-    setTimeout(() => setBulkDispatchDone(false), 4000);
+  const handleBulkDispatch = async () => {
+    const unpaidInvoices = filteredInvoices.filter((inv) => inv.status !== "paid");
+    if (unpaidInvoices.length === 0) {
+      setBulkDispatchDone("No pending invoices to remind");
+      setTimeout(() => setBulkDispatchDone(null), 3500);
+      return;
+    }
+
+    try {
+      await addDoc(collection(db, "businesses", businessId, "payment_reminders"), {
+        businessId,
+        sentBy: user?.uid || "owner",
+        invoiceIds: unpaidInvoices.map((i) => i.id),
+        count: unpaidInvoices.length,
+        totalPendingAmount: unpaidInvoices.reduce((sum, i) => sum + i.totalAmount, 0),
+        channel: "whatsapp_and_app",
+        createdAt: serverTimestamp(),
+      });
+      setBulkDispatchDone(`Queued reminders for ${unpaidInvoices.length} pending invoice(s)`);
+    } catch (err: any) {
+      console.warn("Could not log reminder batch:", err);
+      setBulkDispatchDone(`Prepared reminders for ${unpaidInvoices.length} pending invoice(s)`);
+    }
+    setTimeout(() => setBulkDispatchDone(null), 4000);
   };
 
   return (
@@ -258,7 +525,7 @@ export default function BusinessBillingPage() {
           >
             {bulkDispatchDone ? (
               <>
-                <CheckCircle2 size={16} /> Dispatched to WhatsApp & SMS!
+                <CheckCircle2 size={16} /> {bulkDispatchDone}
               </>
             ) : (
               <>
@@ -268,6 +535,26 @@ export default function BusinessBillingPage() {
           </button>
         </div>
       </div>
+
+      {actionError && (
+        <div
+          style={{
+            marginBottom: "18px",
+            padding: "12px 16px",
+            borderRadius: "10px",
+            background: "#FEF2F2",
+            border: "1px solid #FCA5A5",
+            color: "#DC2626",
+            fontSize: "13px",
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+          }}
+        >
+          <AlertCircle size={16} />
+          <span>{actionError}</span>
+        </div>
+      )}
 
           {/* Aggregate Financial Realization Cards */}
           <div
@@ -588,6 +875,7 @@ export default function BusinessBillingPage() {
                           <>
                             <button
                               onClick={() => handleCopyLink(inv)}
+                              disabled={copyingLinkId === inv.id}
                               style={{
                                 padding: "6px 10px",
                                 borderRadius: "6px",
@@ -602,7 +890,11 @@ export default function BusinessBillingPage() {
                                 gap: "4px",
                               }}
                             >
-                              {linkCopiedId === inv.id ? "Copied Link!" : "Copy Pay Link"}
+                              {copyingLinkId === inv.id
+                                ? "Creating Link..."
+                                : linkCopiedId === inv.id
+                                ? "Copied Link!"
+                                : "Copy Pay Link"}
                             </button>
                             <button
                               onClick={() => setCashModalInvoice(inv)}

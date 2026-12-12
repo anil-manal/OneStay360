@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/firebase";
-import { doc, getDoc, updateDoc, setDoc, serverTimestamp, Timestamp } from "firebase/firestore";
-import crypto from "crypto";
+import { doc, updateDoc, setDoc, serverTimestamp, Timestamp } from "firebase/firestore";
+import { getRazorpayCredentials, verifyRazorpaySignature } from "@/lib/razorpay-server";
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,72 +15,68 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Fetch Razorpay secret key
-    let keySecret = process.env.RAZORPAY_KEY_SECRET || "";
-
-    if (!keySecret) {
-      try {
-        const platSnap = await getDoc(doc(db, "system", "razorpay_platform"));
-        if (platSnap.exists()) {
-          keySecret = platSnap.data()?.keySecret || platSnap.data()?.key_secret || "";
-        }
-      } catch (e) {
-        console.warn("Could not read platform secret:", e);
-      }
-    }
-
-    if (!keySecret && businessId) {
-      try {
-        const privSnap = await getDoc(doc(db, "businesses", businessId, "settings", "razorpay_private"));
-        if (privSnap.exists()) {
-          keySecret = privSnap.data()?.keySecret || privSnap.data()?.key_secret || "";
-        }
-      } catch (e) {
-        console.warn("Could not read business secret:", e);
-      }
-    }
-
-    if (!keySecret) {
+    const creds = await getRazorpayCredentials(businessId);
+    if (!creds) {
       return NextResponse.json(
-        { error: "Razorpay secret key not found for verification" },
+        { error: "Razorpay credentials not found for verification" },
         { status: 500 }
       );
     }
 
-    // 2. Verify HMAC-SHA256 signature
-    const hmac = crypto.createHmac("sha256", keySecret);
-    hmac.update(`${orderId}|${paymentId}`);
-    const generatedSignature = hmac.digest("hex");
-
-    if (generatedSignature !== razorpaySignature) {
-      console.error("Signature mismatch:", { generatedSignature, razorpaySignature });
+    // 1. Verify HMAC-SHA256 signature
+    if (!verifyRazorpaySignature(orderId, paymentId, razorpaySignature, creds.keySecret)) {
       return NextResponse.json(
         { error: "Invalid Razorpay payment signature" },
         { status: 400 }
       );
     }
 
-    // 3. Update property billing status in Firestore
+    // 2. Confirm payment capture state directly with Razorpay REST API
+    const authHeader = Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString("base64");
+    const rzpPayRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+      headers: { Authorization: `Basic ${authHeader}` },
+    });
+
+    if (!rzpPayRes.ok) {
+      return NextResponse.json(
+        { error: "Unable to verify payment status with Razorpay gateway" },
+        { status: 502 }
+      );
+    }
+
+    const paymentDetails = await rzpPayRes.json();
+    if (paymentDetails.order_id !== orderId) {
+      return NextResponse.json(
+        { error: "Payment order ID mismatch" },
+        { status: 400 }
+      );
+    }
+
+    if (paymentDetails.status !== "captured" && paymentDetails.status !== "authorized") {
+      return NextResponse.json(
+        { error: `Payment not captured (status: ${paymentDetails.status})` },
+        { status: 400 }
+      );
+    }
+
+    // 3. Best-effort Firestore license record update for advance extensions
+    // (Primary activation & due invoices should run via confirmActivationPayment Cloud Function)
     const now = new Date();
     const nextBilling = new Date();
     nextBilling.setDate(now.getDate() + 30);
 
     if (businessId && propertyId) {
       try {
-        const propRef = doc(db, "businesses", businessId, "properties", propertyId);
-        await updateDoc(propRef, {
+        await updateDoc(doc(db, "businesses", businessId, "properties", propertyId), {
           billingStatus: "paid",
           status: "active",
           lastPaymentId: paymentId,
           nextBillingDate: Timestamp.fromDate(nextBilling),
           updatedAt: serverTimestamp(),
         });
-      } catch (pErr) {
-        console.warn("Could not update subcollection property:", pErr);
-        // Fallback root property
+      } catch (_) {
         try {
-          const rootPropRef = doc(db, "properties", propertyId);
-          await updateDoc(rootPropRef, {
+          await updateDoc(doc(db, "properties", propertyId), {
             billingStatus: "paid",
             status: "active",
             lastPaymentId: paymentId,
@@ -88,26 +84,25 @@ export async function POST(req: NextRequest) {
             updatedAt: serverTimestamp(),
           });
         } catch (rErr) {
-          console.warn("Could not update root property:", rErr);
+          console.warn("Could not update property billing status directly:", rErr);
         }
       }
 
-      // 4. Record payment in platform_payments
       try {
-        const paymentDocRef = doc(db, "platform_payments", paymentId);
-        await setDoc(paymentDocRef, {
+        await setDoc(doc(db, "platform_payments", paymentId), {
           orderId,
           paymentId,
           businessId,
           propertyId,
-          status: "captured",
+          amount: Number(paymentDetails.amount || 0) / 100,
+          status: paymentDetails.status,
           gateway: "razorpay",
           verified: true,
           verifiedAt: serverTimestamp(),
           createdAt: serverTimestamp(),
         });
       } catch (payErr) {
-        console.warn("Could not record platform_payments doc:", payErr);
+        console.warn("platform_payments client write skipped (server-owned rule):", payErr);
       }
     }
 
@@ -116,6 +111,7 @@ export async function POST(req: NextRequest) {
       message: "Platform license renewed successfully",
       paymentId,
       orderId,
+      amountPaid: Number(paymentDetails.amount || 0) / 100,
     });
   } catch (err: any) {
     console.error("Verify payment error:", err);

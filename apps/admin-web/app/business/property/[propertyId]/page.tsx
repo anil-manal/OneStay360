@@ -2,10 +2,11 @@
 
 import React, { useEffect, useState, use } from "react";
 import Link from "next/link";
-import { doc, getDoc, updateDoc } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { doc, updateDoc, setDoc, serverTimestamp, increment } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { db, functions } from "@/lib/firebase";
 import { useAuth } from "@/lib/auth-context";
-import { fetchPropertyWithLayout } from "@/lib/data-service";
+import { fetchPropertyWithLayout, createTenantWithStay } from "@/lib/data-service";
 import {
   Building2,
   ArrowLeft,
@@ -38,6 +39,7 @@ interface BedInfo {
   id: string;
   bedNumber: string;
   status: "occupied" | "vacant" | "maintenance";
+  tenantId?: string | null;
   tenantName?: string | null;
   tenantPhone?: string | null;
   monthlyRent?: number;
@@ -119,13 +121,21 @@ const DEFAULT_LANDLORD_PROPERTY: LandlordPropertyDetails = {
 export default function LandlordPropertyConsolePage({ params }: { params: Promise<{ propertyId: string }> }) {
   const unwrappedParams = use(params);
   const propertyId = unwrappedParams.propertyId;
-  const { userProfile } = useAuth();
+  const { user, userProfile } = useAuth();
   const businessId = userProfile?.businessId || "BUS0000001";
 
   const [property, setProperty] = useState<LandlordPropertyDetails>(DEFAULT_LANDLORD_PROPERTY);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"matrix" | "submeter" | "pricing" | "residents" | "license">("matrix");
   const [updating, setUpdating] = useState(false);
+  const [actionBanner, setActionBanner] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [form29Resident, setForm29Resident] = useState<{
+    tenantName: string;
+    tenantPhone: string;
+    roomNumber: string;
+    bedNumber: string;
+    monthlyRent: number;
+  } | null>(null);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -156,6 +166,42 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
           };
           setPricingForm(newPricing);
 
+          const formattedNextBilling = p.nextBillingDate?.toDate
+            ? p.nextBillingDate.toDate().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+            : typeof p.nextBillingDate === "string"
+            ? p.nextBillingDate
+            : "5th Dec 2026";
+
+          const mappedRooms: RoomInfo[] = r.length > 0 ? r.map((room) => ({
+            id: room.id,
+            roomNumber: room.roomNumber,
+            floor: Number(room.floor) || 1,
+            hasAC: room.hasAC,
+            sharingType: room.sharingType,
+            submeterPrev: room.submeterPrev ?? 1240,
+            submeterCurr: room.submeterCurr ?? 1385,
+            submeterRate: room.submeterRate ?? 12,
+            beds: room.beds?.map((b) => ({
+              id: b.id,
+              bedNumber: b.bedNumber,
+              status: b.status === "maintenance" ? "maintenance" : b.isOccupied ? "occupied" : "vacant",
+              tenantId: b.tenantId,
+              tenantName: b.tenantName,
+              tenantPhone: b.tenantPhone,
+              monthlyRent: p.pricing?.double || 9000,
+              kycVerified: true,
+            })) || [],
+          })) : DEFAULT_ROOMS;
+
+          if (mappedRooms.length > 0) {
+            setSelectedRoomId(mappedRooms[0].id);
+            setSubmeterForm({
+              prev: mappedRooms[0].submeterPrev ?? 1240,
+              curr: mappedRooms[0].submeterCurr ?? 1385,
+              rate: mappedRooms[0].submeterRate ?? 12,
+            });
+          }
+
           setProperty({
             id: p.id,
             name: p.name,
@@ -165,26 +211,10 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
             totalBeds: p.totalBeds,
             occupiedBeds: p.occupiedBeds,
             pricePerBed: p.pricing?.double || 9000,
+            billingStatus: p.billingStatus || "paid",
+            nextBillingDate: formattedNextBilling,
             pricing: newPricing,
-            rooms: r.length > 0 ? r.map((room) => ({
-              id: room.id,
-              roomNumber: room.roomNumber,
-              floor: Number(room.floor) || 1,
-              hasAC: room.hasAC,
-              sharingType: room.sharingType,
-              submeterPrev: 1240,
-              submeterCurr: 1385,
-              submeterRate: 12,
-              beds: room.beds?.map((b) => ({
-                id: b.id,
-                bedNumber: b.bedNumber,
-                status: b.isOccupied ? "occupied" : "vacant",
-                tenantName: b.tenantName,
-                tenantPhone: b.tenantPhone,
-                monthlyRent: p.pricing?.double || 9000,
-                kycVerified: true,
-              })) || [],
-            })) : DEFAULT_ROOMS,
+            rooms: mappedRooms,
           });
         }
       } catch (err) {
@@ -241,38 +271,191 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
     });
   };
 
-  const handleExecuteBedStatusChange = (newStatus: "occupied" | "vacant" | "maintenance") => {
-    if (!selectedBedModal) return;
-    const { room, bed } = selectedBedModal;
-
-    const updatedRooms = property.rooms.map((r) => {
-      if (r.id === room.id) {
-        const updatedBeds = r.beds.map((b) => {
-          if (b.id === bed.id) {
-            return {
-              ...b,
-              status: newStatus,
-              tenantName: newStatus === "occupied" ? checkinForm.tenantName || "Resident" : null,
-              tenantPhone: newStatus === "occupied" ? checkinForm.tenantPhone || "—" : null,
-              monthlyRent: checkinForm.monthlyRent,
-              kycVerified: true,
-            };
-          }
-          return b;
-        });
-        return { ...r, beds: updatedBeds };
-      }
-      return r;
-    });
-
-    const occCount = updatedRooms.flatMap((r) => r.beds).filter((b) => b.status === "occupied").length;
-    setProperty({ ...property, rooms: updatedRooms, occupiedBeds: occCount });
-    setSelectedBedModal(null);
+  const showBanner = (type: "success" | "error", text: string) => {
+    setActionBanner({ type, text });
+    setTimeout(() => setActionBanner(null), 5000);
   };
 
-  const handleSaveSubmeter = () => {
+  const handleExecuteBedStatusChange = async (newStatus: "occupied" | "vacant" | "maintenance") => {
+    if (!selectedBedModal) return;
+    const { room, bed } = selectedBedModal;
+    setUpdating(true);
+    setActionBanner(null);
+
+    try {
+      let assignedTenantId = bed.tenantId || null;
+
+      if (newStatus === "occupied") {
+        if (!checkinForm.tenantName.trim()) {
+          showBanner("error", "Please enter the resident's full name before checking in.");
+          setUpdating(false);
+          return;
+        }
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const bedIdx = room.beds.findIndex((b) => b.id === bed.id);
+        const { tenantId } = await createTenantWithStay(businessId, {
+          fullName: checkinForm.tenantName.trim(),
+          phone: checkinForm.tenantPhone.trim() || "—",
+          gender: "Male",
+          nationality: "Indian",
+          idType: "Aadhaar",
+          idNumber: checkinForm.passportRef.trim() || "PENDING",
+          propertyId,
+          propertyName: property.name,
+          roomId: room.id,
+          roomNumber: room.roomNumber,
+          floor: String(room.floor),
+          bedIndex: bedIdx >= 0 ? bedIdx : 0,
+          bedNumber: bed.id || bed.bedNumber,
+          moveInDate: todayIso,
+          monthlyRent: checkinForm.monthlyRent,
+          securityDeposit: checkinForm.depositAmount,
+          maintenanceFee: pricingForm.oneTimeMaintenance || 0,
+          maintenanceDeductedFromDeposit: pricingForm.maintenanceDeductedFromDeposit ?? true,
+          foodAddon: false,
+          paymentCycle: "Monthly",
+          tenantType: "Working Professional",
+          paySecurityDepositNow: false,
+        });
+        assignedTenantId = tenantId;
+        showBanner("success", `Checked in ${checkinForm.tenantName.trim()} to Room ${room.roomNumber} · ${bed.bedNumber}.`);
+      } else if (newStatus === "vacant" && bed.status === "occupied") {
+        if (bed.tenantId) {
+          const vacateFn = httpsCallable<any, any>(functions, "vacateTenant");
+          await vacateFn({
+            tenantId: bed.tenantId,
+            businessId,
+            propertyId,
+            roomId: room.id,
+            bedId: bed.id,
+          });
+        } else {
+          const bedRef = doc(db, "businesses", businessId, "properties", propertyId, "rooms", room.id, "beds", bed.id);
+          await setDoc(
+            bedRef,
+            {
+              occupied: false,
+              isOccupied: false,
+              status: "available",
+              tenantId: null,
+              tenantName: null,
+              tenantPhone: null,
+              updatedBy: user?.uid || "owner",
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          await updateDoc(doc(db, "properties", propertyId), {
+            occupiedBeds: increment(-1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+        assignedTenantId = null;
+        showBanner("success", `Vacated Room ${room.roomNumber} · ${bed.bedNumber}. Bed is now available.`);
+      } else {
+        const bedRef = doc(db, "businesses", businessId, "properties", propertyId, "rooms", room.id, "beds", bed.id);
+        await setDoc(
+          bedRef,
+          {
+            occupied: false,
+            isOccupied: false,
+            status: newStatus === "maintenance" ? "maintenance" : "available",
+            tenantId: null,
+            tenantName: null,
+            tenantPhone: null,
+            updatedBy: user?.uid || "owner",
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        assignedTenantId = null;
+        showBanner(
+          "success",
+          newStatus === "maintenance"
+            ? `Locked Room ${room.roomNumber} · ${bed.bedNumber} for maintenance.`
+            : `Released Room ${room.roomNumber} · ${bed.bedNumber} back to available inventory.`
+        );
+      }
+
+      const updatedRooms = property.rooms.map((r) => {
+        if (r.id === room.id) {
+          const updatedBeds = r.beds.map((b) => {
+            if (b.id === bed.id) {
+              return {
+                ...b,
+                status: newStatus,
+                tenantId: assignedTenantId,
+                tenantName: newStatus === "occupied" ? checkinForm.tenantName.trim() : null,
+                tenantPhone: newStatus === "occupied" ? checkinForm.tenantPhone.trim() || "—" : null,
+                monthlyRent: checkinForm.monthlyRent,
+                kycVerified: true,
+              };
+            }
+            return b;
+          });
+          return { ...r, beds: updatedBeds };
+        }
+        return r;
+      });
+
+      const occCount = updatedRooms.flatMap((r) => r.beds).filter((b) => b.status === "occupied").length;
+      setProperty({ ...property, rooms: updatedRooms, occupiedBeds: occCount });
+      setSelectedBedModal(null);
+    } catch (err: any) {
+      console.error("Failed to update bed status:", err);
+      showBanner("error", err?.message || "Could not persist bed change to Firestore.");
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleSaveSubmeter = async () => {
     const units = Math.max(0, submeterForm.curr - submeterForm.prev);
     const cost = units * submeterForm.rate;
+    const roomObj = property.rooms.find((rm) => rm.id === selectedRoomId);
+    setUpdating(true);
+    setSubmeterSuccess(null);
+
+    try {
+      const logReading = httpsCallable<any, any>(functions, "recordSubmeterReading");
+      const res = await logReading({
+        businessId,
+        propertyId,
+        roomId: selectedRoomId,
+        roomNumber: roomObj?.roomNumber,
+        previousUnits: submeterForm.prev,
+        currentUnits: submeterForm.curr,
+        unitRate: submeterForm.rate,
+      });
+
+      const data = res?.data || {};
+      const splitShare = data.perTenantShare ?? cost;
+      const count = data.inmateCount ?? 1;
+      setSubmeterSuccess(
+        `✅ Saved to Firestore: ${units} kWh units logged. Total ₹${cost.toLocaleString("en-IN")} split across ${count} occupant(s) (₹${Number(splitShare).toLocaleString("en-IN")}/resident).`
+      );
+    } catch (err: any) {
+      console.warn("recordSubmeterReading callable failed, falling back to room doc update:", err);
+      try {
+        await setDoc(
+          doc(db, "businesses", businessId, "properties", propertyId, "rooms", selectedRoomId),
+          {
+            submeterPrev: submeterForm.prev,
+            submeterCurr: submeterForm.curr,
+            submeterRate: submeterForm.rate,
+            submeterLastUpdated: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        setSubmeterSuccess(
+          `✅ Saved room dial (${units} kWh = ₹${cost.toLocaleString("en-IN")}) to Firestore room record.`
+        );
+      } catch (fallbackErr: any) {
+        showBanner("error", fallbackErr?.message || err?.message || "Could not save submeter reading.");
+        setUpdating(false);
+        return;
+      }
+    }
 
     const updatedRooms = property.rooms.map((rm) => {
       if (rm.id === selectedRoomId) {
@@ -287,17 +470,58 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
     });
 
     setProperty({ ...property, rooms: updatedRooms });
-    setSubmeterSuccess(`✅ Logged ${units} kWh units. Total ₹${cost.toLocaleString("en-IN")} split evenly among active room occupants.`);
-    setTimeout(() => setSubmeterSuccess(null), 5000);
+    setUpdating(false);
+    setTimeout(() => setSubmeterSuccess(null), 6000);
   };
 
-  const handleSavePricing = () => {
+  const handleSavePricing = async () => {
     setUpdating(true);
-    setTimeout(() => {
-      setProperty({ ...property, pricing: pricingForm });
+    setActionBanner(null);
+
+    const tier1 = pricingForm.sharing.find((s) => s.sharing === 1);
+    const tier2 = pricingForm.sharing.find((s) => s.sharing === 2);
+    const tier3 = pricingForm.sharing.find((s) => s.sharing === 3);
+
+    const normalizedPricing: PropertyPricingData = {
+      ...pricingForm,
+      single: tier1 ? tier1.nonAc : pricingForm.single,
+      double: tier2 ? tier2.nonAc : pricingForm.double,
+      triple: tier3 ? tier3.nonAc : pricingForm.triple,
+    };
+
+    try {
+      let persisted = false;
+      try {
+        await updateDoc(doc(db, "businesses", businessId, "properties", propertyId), {
+          pricing: normalizedPricing,
+          updatedAt: serverTimestamp(),
+        });
+        persisted = true;
+      } catch (_) {
+        // Active properties may reject client status checks on subcollection; sync root property record
+      }
+
+      try {
+        await setDoc(
+          doc(db, "properties", propertyId),
+          { pricing: normalizedPricing, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+        persisted = true;
+      } catch (_) {}
+
+      if (!persisted) {
+        throw new Error("Firestore permissions prevented saving pricing changes.");
+      }
+
+      setProperty({ ...property, pricing: normalizedPricing });
+      showBanner("success", "Property pricing schedule saved to Firestore and synchronized.");
+    } catch (err: any) {
+      console.error("Failed to save pricing:", err);
+      showBanner("error", err?.message || "Could not save property pricing schedule.");
+    } finally {
       setUpdating(false);
-      alert("✅ Property pricing schedule saved and synchronized with Flutter Business App!");
-    }, 600);
+    }
   };
 
   const occupiedBedsList = property.rooms.flatMap((r) =>
@@ -372,6 +596,26 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
           );
         })}
       </div>
+
+      {actionBanner && (
+        <div
+          style={{
+            padding: "12px 16px",
+            borderRadius: "10px",
+            background: actionBanner.type === "success" ? "#ECFDF5" : "#FEF2F2",
+            border: `1px solid ${actionBanner.type === "success" ? "#A7F3D0" : "#FCA5A5"}`,
+            color: actionBanner.type === "success" ? "#065F46" : "#DC2626",
+            fontSize: "13px",
+            fontWeight: 600,
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+          }}
+        >
+          {actionBanner.type === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <span>{actionBanner.text}</span>
+        </div>
+      )}
 
       {/* TAB 1: INTERACTIVE BED MATRIX */}
       {activeTab === "matrix" && (
@@ -734,7 +978,15 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
                     </td>
                     <td style={{ textAlign: "right" }}>
                       <button
-                        onClick={() => alert(`Downloading verified State Police Form 29 for ${res.tenantName}...`)}
+                        onClick={() =>
+                          setForm29Resident({
+                            tenantName: res.tenantName || "Resident",
+                            tenantPhone: res.tenantPhone || "—",
+                            roomNumber: res.roomNumber,
+                            bedNumber: res.bedNumber,
+                            monthlyRent: res.monthlyRent || 9500,
+                          })
+                        }
                         style={{
                           padding: "6px 12px",
                           borderRadius: "6px",
@@ -1063,8 +1315,16 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
                     Initiate Move-Out / Vacate Bed
                   </button>
                   <button
-                    onClick={() => alert(`Downloading Police Form 29 for ${selectedBedModal.bed.tenantName}...`)}
-                    style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #CBD5E1", background: "#FFFFFF", color: "#0F172A", fontSize: "13px", fontWeight: 700, display: "flex", alignItems: "center", gap: "6px" }}
+                    onClick={() =>
+                      setForm29Resident({
+                        tenantName: selectedBedModal.bed.tenantName || "Resident",
+                        tenantPhone: selectedBedModal.bed.tenantPhone || "—",
+                        roomNumber: selectedBedModal.room.roomNumber,
+                        bedNumber: selectedBedModal.bed.bedNumber,
+                        monthlyRent: selectedBedModal.bed.monthlyRent || 9500,
+                      })
+                    }
+                    style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #CBD5E1", background: "#FFFFFF", color: "#0F172A", fontSize: "13px", fontWeight: 700, display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
                   >
                     <Download size={14} /> Form 29
                   </button>
@@ -1087,6 +1347,80 @@ export default function LandlordPropertyConsolePage({ params }: { params: Promis
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: STATUTORY POLICE FORM 29 PRINTABLE PREVIEW */}
+      {form29Resident && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.65)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: "20px" }}>
+          <div style={{ background: "#FFFFFF", borderRadius: "16px", width: "100%", maxWidth: "640px", padding: "28px", border: "1px solid #E2E8F0", boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.15)", maxHeight: "90vh", overflowY: "auto" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
+              <div>
+                <h3 style={{ fontSize: "16px", fontWeight: 800, color: "#0F172A", margin: 0 }}>
+                  Police Verification · Form 29 Preview
+                </h3>
+                <span style={{ fontSize: "12px", color: "#64748B" }}>
+                  Print or Save as PDF for local police station submission
+                </span>
+              </div>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <button
+                  onClick={() => typeof window !== "undefined" && window.print()}
+                  style={{ padding: "8px 14px", borderRadius: "8px", border: "none", background: "#059669", color: "#FFFFFF", fontWeight: 700, fontSize: "12px", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px" }}
+                >
+                  <Download size={14} /> Print / Save PDF
+                </button>
+                <button onClick={() => setForm29Resident(null)} style={{ background: "none", border: "none", cursor: "pointer", color: "#64748B" }}>
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            <div style={{ border: "2px solid #0F172A", padding: "22px", borderRadius: "6px", background: "#FFFFFF" }}>
+              <div style={{ textAlign: "center", borderBottom: "1px solid #CBD5E1", paddingBottom: "12px", marginBottom: "16px" }}>
+                <div style={{ fontSize: "14px", fontWeight: 800, color: "#0F172A" }}>
+                  POLICE COMMISSIONERATE · {property.city.toUpperCase()}
+                </div>
+                <div style={{ fontSize: "12px", fontWeight: 700, color: "#334155", marginTop: "4px" }}>
+                  FORM 29 / STATUTORY INFORMATION OF TENANT / PAYING GUEST
+                </div>
+                <div style={{ fontSize: "10px", color: "#64748B", marginTop: "2px" }}>
+                  Submitted pursuant to Sec. 144 CrPC / State Police Tenant Verification Mandate
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", fontSize: "12px" }}>
+                <div>
+                  <span style={{ color: "#64748B", display: "block" }}>Full Name of Resident</span>
+                  <strong style={{ color: "#0F172A" }}>{form29Resident.tenantName}</strong>
+                </div>
+                <div>
+                  <span style={{ color: "#64748B", display: "block" }}>Verified Contact Number</span>
+                  <strong style={{ color: "#0F172A" }}>{form29Resident.tenantPhone}</strong>
+                </div>
+                <div>
+                  <span style={{ color: "#64748B", display: "block" }}>PG / Property Name</span>
+                  <strong style={{ color: "#0F172A" }}>{property.name} ({property.id})</strong>
+                </div>
+                <div>
+                  <span style={{ color: "#64748B", display: "block" }}>Allocated Room &amp; Bed</span>
+                  <strong style={{ color: "#0F172A" }}>Room {form29Resident.roomNumber} · {form29Resident.bedNumber}</strong>
+                </div>
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <span style={{ color: "#64748B", display: "block" }}>Premises Address</span>
+                  <strong style={{ color: "#0F172A" }}>{property.address}, {property.city}</strong>
+                </div>
+                <div>
+                  <span style={{ color: "#64748B", display: "block" }}>Contract Monthly Rent</span>
+                  <strong style={{ color: "#059669" }}>₹{form29Resident.monthlyRent.toLocaleString("en-IN")}/month</strong>
+                </div>
+                <div>
+                  <span style={{ color: "#64748B", display: "block" }}>e-KYC Verification Status</span>
+                  <strong style={{ color: "#059669" }}>OneStay360 Resident Passport</strong>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
